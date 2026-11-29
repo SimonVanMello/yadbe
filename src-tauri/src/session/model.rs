@@ -2,6 +2,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::db::errors::YadbeError;
+use crate::db::meta::{DatabaseInfo, SchemaInfo};
 
 /// Life cycle of an open connection (F-013).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -41,6 +42,25 @@ pub struct TestConnectionResult {
     pub server_version: String,
     /// Connect + version query + ping.
     pub duration_ms: f64,
+}
+
+/// What a connection's explorer could show, for the form that chooses it.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionScope {
+    pub databases: Vec<DatabaseInfo>,
+    /// The schemas of the databases asked for, in the order asked; empty on engines without
+    /// schemas.
+    pub schemas: Vec<DatabaseSchemas>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseSchemas {
+    pub database: String,
+    pub schemas: Vec<SchemaInfo>,
+    /// Why the schemas could not be read (the database cannot be opened…).
+    pub error: Option<YadbeError>,
 }
 
 /// A saved change of a connection's definition.

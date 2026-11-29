@@ -186,6 +186,7 @@ function sqlExplorerRows(
     expanded,
     source: input.sourceFor(connection.id),
     pins: (input.pins ?? []).filter((pin) => pin.connectionId === connection.id),
+    scope: connection.definition.explorerScope ?? null,
   };
   // Only a connection that is up loads anything: the rest shows what it already holds.
   const fetching = state === 'connected' && open;

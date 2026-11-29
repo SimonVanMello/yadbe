@@ -11,7 +11,7 @@ use crate::db::config::ConnectionDefinition;
 use crate::db::errors::YadbeError;
 use crate::secrets::{SecretInput, SecretKind, SecretStore};
 use crate::session::manager::TunnelSecrets;
-use crate::session::{SessionInfo, TestConnectionResult};
+use crate::session::{ConnectionScope, SessionInfo, TestConnectionResult};
 use crate::state::AppState;
 
 /// An SSH password or key passphrase (F-010), or the passphrase of a TLS client key (F-009),
@@ -93,6 +93,37 @@ pub async fn test_connection(
             password,
             connection_id,
             tunnel_secrets,
+        )
+        .await
+}
+
+/// Lists what the explorer of a definition (saved or not, SQL family) could show: its
+/// databases, and the schemas of `schemasOf` (`null`: of the database it opens on). Connects
+/// like `test_connection`, with the same secrets, and closes; `cancel_test_connection` with
+/// `requestId` aborts it. A database whose schemas cannot be read carries its error.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_connection_scope(
+    state: State<'_, AppState>,
+    request_id: String,
+    definition: ConnectionDefinition,
+    password: Option<SecretInput>,
+    connection_id: Option<String>,
+    tunnel_secrets: Option<Vec<TunnelSecretInput>>,
+    schemas_of: Option<Vec<String>>,
+) -> Result<ConnectionScope, YadbeError> {
+    let definition = definition.normalized()?;
+    let password = resolve(&state.secrets, password).await?;
+    let tunnel_secrets = resolve_tunnel(&state.secrets, tunnel_secrets).await?;
+    state
+        .connections
+        .scope_with_tunnel(
+            request_id,
+            definition,
+            password,
+            connection_id,
+            tunnel_secrets,
+            schemas_of,
         )
         .await
 }

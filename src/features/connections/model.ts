@@ -30,6 +30,7 @@ import {
   searchUrlOf,
   type SearchDraft,
 } from './searchModel';
+import type { Scope } from '../explorer/explorerScope';
 
 export type { ConnectionGroup, Engine, EngineInfo, EnvironmentKind, TlsMode };
 
@@ -195,6 +196,8 @@ export interface ConnectionDraft {
   keyDelimiter: string;
   /** The search fields (Elasticsearch, OpenSearch): URL and authentication. */
   search: SearchDraft;
+  /** SQL family: the databases and schemas the explorer shows; `null`: all of them. */
+  explorerScope: Scope;
   // Not editable in the SQL forms yet (the search form edits it): carried so that saving does
   // not lose it.
   caCertPath: string | null;
@@ -242,6 +245,7 @@ export function emptyDraft(info: EngineInfo): ConnectionDraft {
     mongo: emptyMongoDraft(),
     keyDelimiter: '',
     search: emptySearchDraft(),
+    explorerScope: null,
     caCertPath: null,
     options: [],
   };
@@ -283,6 +287,7 @@ export function draftFromSaved(saved: SavedConnection): ConnectionDraft {
     mongo: mongoDraftFrom(definition.mongo),
     keyDelimiter: definition.keyValue?.keyDelimiter ?? '',
     search: searchDraftFrom(definition),
+    explorerScope: definition.explorerScope ?? null,
     caCertPath: definition.caCertPath,
     options: definition.options,
   };
@@ -384,6 +389,7 @@ export function toDefinition(draft: ConnectionDraft, info: EngineInfo): Connecti
     historyEnabled: draft.historyEnabled,
     ssh: file ? null : toSshTunnel(draft.ssh),
     mongo: document ? toMongoSettings(draft.mongo) : null,
+    explorerScope: capabilities.family === 'sql' ? draft.explorerScope : null,
     // The family's own settings, only on its connections.
     ...(capabilities.family === 'keyValue'
       ? { keyValue: { keyDelimiter: draft.keyDelimiter === '' ? null : draft.keyDelimiter } }
@@ -433,6 +439,8 @@ export function withEngine(
     pendingPasswordId: to.usesFile ? null : draft.pendingPasswordId,
     tlsMode: !to.supportsTls ? 'prefer' : draft.tlsModeAuto ? defaultTlsMode(host) : draft.tlsMode,
     ssh: to.usesFile ? { ...draft.ssh, enabled: false } : draft.ssh,
+    // Another engine is another server: its databases are not those chosen.
+    explorerScope: null,
     ...(to.clientCertificate ? {} : { tlsClientCert: '', tlsClientKey: '', tlsKeyPassphrase: '' }),
   };
 }

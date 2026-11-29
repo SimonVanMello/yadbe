@@ -236,6 +236,9 @@ const MIGRATIONS: &[&str] = &[
         WHEN 'elasticsearch' THEN 'search'
         ELSE 'sql' END
     WHERE connection_id IS NOT NULL;",
+    // v15: the databases and schemas a SQL connection's explorer shows, as JSON
+    // (`ExplorerScope`); NULL (every connection saved before): all of them.
+    "ALTER TABLE connections ADD COLUMN explorer_scope TEXT;",
 ];
 
 pub fn apply(conn: &mut Connection) -> rusqlite::Result<()> {

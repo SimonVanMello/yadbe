@@ -12,6 +12,7 @@ import {
   type SecretKind,
   type SecretLocation,
   type SessionInfo,
+  type ConnectionScope,
   type TestConnectionResult,
   type TunnelSecretInput,
 } from '../../ipc';
@@ -154,6 +155,31 @@ export const connectionsApi = {
         info.capabilities.usesFile
           ? null
           : [...tunnelSecretsOf(draft.ssh), ...tlsSecretsOf(draft, info)],
+      ),
+    );
+  },
+
+  /**
+   * What the explorer of the form's connection could show: its databases, and the schemas of
+   * `schemasOf` (`null`: of the database it opens on). Connects like a test, cancellable with
+   * `cancelTest(requestId)`.
+   */
+  listScope(
+    requestId: string,
+    draft: ConnectionDraft,
+    info: EngineInfo,
+    schemasOf: string[] | null,
+  ): Promise<ConnectionScope> {
+    return unwrap(
+      ipc.commands.listConnectionScope(
+        requestId,
+        toDefinition(draft, info),
+        secretOf(draft),
+        draft.id,
+        info.capabilities.usesFile
+          ? null
+          : [...tunnelSecretsOf(draft.ssh), ...tlsSecretsOf(draft, info)],
+        schemasOf,
       ),
     );
   },

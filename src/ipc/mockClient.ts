@@ -290,6 +290,8 @@ function createMockBackend() {
       tlsClientCertPath: certificate,
       tlsClientKeyPath: certificate === null ? null : (def.tlsClientKeyPath ?? '').trim() || null,
     };
+    // Only the SQL explorer has databases and schemas to choose from.
+    if (engine?.capabilities.family !== 'sql') normalizedDef.explorerScope = null;
     // Like `ConnectionDefinition::normalized` for the search family.
     if (engine?.capabilities.family === 'search') {
       const search = {
@@ -837,6 +839,46 @@ function createMockBackend() {
     },
   });
 
+  /**
+   * What a test and a scope listing share: the definition checked, its secrets found, its
+   * tunnel and the server reached (`requestId` cancels it). The server's version, else why not.
+   */
+  async function probe(
+    requestId: string,
+    definition: ConnectionDefinition,
+    password: SecretInput | null,
+    connectionId: string | null,
+    typedTunnel: TunnelSecretInput[] | null,
+  ): Promise<{ def: ConnectionDefinition; version: string } | YadbeError> {
+    const def = normalized(definition);
+    if (isError(def)) return def;
+    const unsupported = unsupportedEngine(def);
+    if (unsupported) return unsupported;
+    let secret: string | null = null;
+    if (password) {
+      const resolved = resolveSecret(password, false);
+      if (isError(resolved)) return resolved;
+      secret = resolved;
+    } else if (connectionId !== null) {
+      secret = storedPassword(connectionId);
+    }
+    if (def.auth === 'password' && secret === null) return mockErrors.passwordRequired();
+    const found = tunnelSecrets(typedTunnel ?? [], connectionId);
+    if (isError(found)) return found;
+    const identityError = tlsIdentityFailure(def, found.get('tlsKeyPassphrase') ?? null);
+    if (identityError) return identityError;
+    const controller = new AbortController();
+    tests.set(requestId, controller);
+    const tunnelFailure = await openTunnel(def, found, connectionId, controller.signal);
+    if (tunnelFailure) {
+      tests.delete(requestId);
+      return tunnelFailure;
+    }
+    const result = await handshake(def, secret, connectionId, controller.signal);
+    tests.delete(requestId);
+    return isError(result) ? result : { def, version: result };
+  }
+
   const commands: YadbeClient['commands'] = {
     appInfo: () => ok(appInfo),
 
@@ -997,36 +1039,41 @@ function createMockBackend() {
     },
 
     testConnection: async (requestId, definition, password, connectionId, typedTunnel) => {
-      const def = normalized(definition);
-      if (isError(def)) return fail(def);
-      const unsupported = unsupportedEngine(def);
-      if (unsupported) return fail(unsupported);
-      let secret: string | null = null;
-      if (password) {
-        const resolved = resolveSecret(password, false);
-        if (isError(resolved)) return fail(resolved);
-        secret = resolved;
-      } else if (connectionId !== null) {
-        secret = storedPassword(connectionId);
-      }
-      if (def.auth === 'password' && secret === null) return fail(mockErrors.passwordRequired());
-      const found = tunnelSecrets(typedTunnel ?? [], connectionId);
-      if (isError(found)) return fail(found);
-      const identityError = tlsIdentityFailure(def, found.get('tlsKeyPassphrase') ?? null);
-      if (identityError) return fail(identityError);
-      const controller = new AbortController();
-      tests.set(requestId, controller);
       const started = performance.now();
-      const tunnelFailure = await openTunnel(def, found, connectionId, controller.signal);
-      if (tunnelFailure) {
-        tests.delete(requestId);
-        return fail(tunnelFailure);
+      const probed = await probe(requestId, definition, password, connectionId, typedTunnel);
+      if (isError(probed)) return fail(probed);
+      logStatement(connectionId, probed.def.name, 'SELECT 1');
+      return ok({
+        serverVersion: probed.version,
+        durationMs: Math.round(performance.now() - started),
+      });
+    },
+
+    listConnectionScope: async (
+      requestId,
+      definition,
+      password,
+      connectionId,
+      typedTunnel,
+      schemasOf,
+    ) => {
+      const probed = await probe(requestId, definition, password, connectionId, typedTunnel);
+      if (isError(probed)) return fail(probed);
+      const { def } = probed;
+      if (!MOCK_ENGINES.some((e) => e.engine === def.engine && e.capabilities.family === 'sql')) {
+        return fail({
+          code: 'sqlOnly',
+          message: {
+            en: 'Only SQL connections have this.',
+            fr: 'Seules les connexions SQL ont cela.',
+          },
+          action: null,
+          detail: null,
+        });
       }
-      const result = await handshake(def, secret, connectionId, controller.signal);
-      tests.delete(requestId);
-      if (isError(result)) return fail(result);
-      logStatement(connectionId, def.name, 'SELECT 1');
-      return ok({ serverVersion: result, durationMs: Math.round(performance.now() - started) });
+      const database = def.engine === 'sqlite' ? 'main' : def.database || 'postgres';
+      logStatement(connectionId, def.name, 'SELECT d.datname, … FROM pg_database d …');
+      return ok(meta.scope(def.engine, database, schemasOf));
     },
 
     cancelTestConnection: (requestId) => {

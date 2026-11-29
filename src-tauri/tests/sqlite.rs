@@ -9,6 +9,7 @@ use yadbe_lib::db::engine::Engine;
 use yadbe_lib::db::errors::ErrorCode;
 use yadbe_lib::db::value::{Value, ValueKind};
 use yadbe_lib::session::ConnectionState;
+use yadbe_lib::session::manager::TunnelSecrets;
 use yadbe_lib::session::statement_log::StatementOutcome;
 
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -231,6 +232,28 @@ async fn testing_an_unsaved_definition_reports_the_version() {
     let log = h.log.entries();
     assert!(log.iter().all(|e| e.connection_id.is_none()));
     assert_eq!(log.last().map(|e| e.sql.as_str()), Some("SELECT 1"));
+}
+
+#[tokio::test]
+async fn the_scope_of_a_file_database_is_its_only_database() {
+    let (_dir, path) = fixture();
+    let h = harness();
+    let scope = h
+        .manager
+        .scope_with_tunnel(
+            "scope-1".into(),
+            definition(&path),
+            None,
+            None,
+            TunnelSecrets::new(),
+            None,
+        )
+        .await
+        .expect("scope");
+    let names: Vec<&str> = scope.databases.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["main"]);
+    // SQLite has no schemas to choose from.
+    assert!(scope.schemas.is_empty());
 }
 
 #[tokio::test]

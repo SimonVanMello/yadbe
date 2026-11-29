@@ -34,6 +34,8 @@ interface FamilyLayoutProps {
   ssh?: ReactNode;
   /** The family's own options, before the timeouts in the advanced section. */
   advanced?: ReactNode;
+  /** What the explorer shows, a section of its own (SQL servers). */
+  scope?: ReactNode;
 }
 
 /**
@@ -48,6 +50,7 @@ export function FamilyLayout({
   tls,
   ssh,
   advanced,
+  scope,
 }: FamilyLayoutProps) {
   const t = useT();
   const tlsShown = tls !== undefined && hasTlsSection(draft, info);
@@ -74,6 +77,7 @@ export function FamilyLayout({
           </Disclosure>
         )}
         {ssh}
+        {scope}
         <Disclosure
           title={t('connection.section.advanced')}
           icon="settings"

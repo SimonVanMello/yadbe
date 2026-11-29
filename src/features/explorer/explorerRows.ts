@@ -17,6 +17,7 @@ import type {
 } from '../../ipc';
 import { fuzzyMatch } from '../connections/fuzzy';
 import { documentNameOf, type DocumentBody } from './documentRows';
+import { databaseShown, schemaShown, type Scope } from './explorerScope';
 import { searchNameOf, type SearchBody } from './searchRows';
 import { PINNED_NODE, ROOT_NODE } from './explorerStore';
 
@@ -58,7 +59,14 @@ export type DetailGroup =
 
 /** What an empty or failed list was a list of. */
 export type StatusSubject =
-  'connecting' | 'databases' | 'schemas' | 'kinds' | 'objects' | 'details';
+  | 'connecting'
+  | 'databases'
+  | 'schemas'
+  | 'kinds'
+  | 'objects'
+  | 'details'
+  /** Everything there is hidden by the connection's choice of databases and schemas. */
+  | 'scoped';
 
 export type ExplorerBody =
   | { type: 'database'; database: DatabaseInfo }
@@ -136,6 +144,8 @@ export interface BuildContext {
   exhaustive: boolean;
   /** Pinned objects of the connection, shown first (F-027); none while filtering. */
   pins?: readonly PinnedObject[];
+  /** The databases and schemas the connection shows (its definition); `null`: all. */
+  scope?: Scope;
 }
 
 function node(
@@ -345,8 +355,13 @@ function databaseContent(
     () => ({ level: 'database', database }),
     (schemas, fetchingBelow) => {
       const nodes: ExplorerNode[] = [];
+      let scoped = false;
       for (const schema of schemas) {
         if (schema.system && !ctx.showSystem) continue;
+        if (!schemaShown(ctx.scope ?? null, database, schema.name)) {
+          scoped = true;
+          continue;
+        }
         const id = nodeKeys.schema(database, schema.name);
         nodes.push(
           node(
@@ -357,7 +372,9 @@ function databaseContent(
           ),
         );
       }
-      return nodes;
+      return nodes.length === 0 && scoped
+        ? [statusNode(parentId, 'empty', 'scoped', { level: 'database', database })]
+        : nodes;
     },
   );
 }
@@ -425,8 +442,13 @@ export function buildNodes(ctx: BuildContext, fetching: boolean): ExplorerNode[]
       : [...pinned, statusNode(nodeKeys.root, 'empty', 'kinds', refresh())];
   }
   const nodes: ExplorerNode[] = [...pinned];
+  let scoped = false;
   for (const database of databases.data) {
     if (database.system && !ctx.showSystem) continue;
+    if (!databaseShown(ctx.scope ?? null, database.name)) {
+      scoped = true;
+      continue;
+    }
     const id = nodeKeys.database(database.name);
     const accessible = database.accessible;
     nodes.push(
@@ -440,7 +462,7 @@ export function buildNodes(ctx: BuildContext, fetching: boolean): ExplorerNode[]
   }
   return nodes.length > pinned.length
     ? nodes
-    : [...pinned, statusNode(nodeKeys.root, 'empty', 'databases', refresh())];
+    : [...pinned, statusNode(nodeKeys.root, 'empty', scoped ? 'scoped' : 'databases', refresh())];
 }
 
 /** Content of a database that is not a level: always open, no node of its own. */

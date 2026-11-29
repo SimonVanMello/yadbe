@@ -6,10 +6,12 @@ import type { MessageKey, MessageParams } from '../../i18n/i18n';
 import {
   advancedSummary,
   environmentSummary,
+  hasScopeSection,
   hasTlsSection,
+  scopeSummary,
   tlsSummary,
 } from './connectionSections';
-import { emptyDraft, patchDraft, type ConnectionDraft } from './model';
+import { emptyDraft, patchDraft, toDefinition, withEngine, type ConnectionDraft } from './model';
 
 function engine(name: EngineInfo['engine']): EngineInfo {
   const found = MOCK_ENGINES.find((info) => info.engine === name);
@@ -149,5 +151,48 @@ describe('advancedSummary', () => {
     });
     const kv = { ...emptyDraft(redis), keyDelimiter: '::' };
     expect(advancedSummary(kv, redis, t).text).toBe('connection.section.delimiter(::)');
+  });
+});
+
+describe('the explorer section', () => {
+  const mysql = engine('mysql');
+
+  it('is there for SQL servers only', () => {
+    expect(hasScopeSection(postgres)).toBe(true);
+    expect(hasScopeSection(mysql)).toBe(true);
+    expect(hasScopeSection(sqlite)).toBe(false);
+    expect(hasScopeSection(mongodb)).toBe(false);
+    expect(hasScopeSection(redis)).toBe(false);
+  });
+
+  it('sums up the choice', () => {
+    const draft = emptyDraft(postgres);
+    expect(scopeSummary(draft, postgres, t)).toEqual({
+      text: 'connection.section.scopeAll',
+      modified: false,
+    });
+    const chosen: ConnectionDraft = {
+      ...draft,
+      explorerScope: {
+        databases: ['app', 'hr'],
+        schemas: [{ database: 'app', schemas: ['sales'] }],
+      },
+    };
+    expect(scopeSummary(chosen, postgres, t)).toEqual({
+      text: 'connection.section.scopeDatabases(2) · connection.section.scopeSchemaChoices(1)',
+      modified: true,
+    });
+    const none = { ...draft, explorerScope: { databases: [], schemas: [] } };
+    expect(scopeSummary(none, postgres, t).text).toBe('connection.section.scopeNoDatabase');
+  });
+
+  it('is saved with SQL connections and dropped with a change of engine', () => {
+    const scope = { databases: ['app'], schemas: [] };
+    const draft = { ...emptyDraft(postgres), explorerScope: scope };
+    expect(toDefinition(draft, postgres).explorerScope).toEqual(scope);
+    expect(
+      toDefinition({ ...emptyDraft(mongodb), explorerScope: scope }, mongodb).explorerScope,
+    ).toBeNull();
+    expect(withEngine(draft, mysql, postgres).explorerScope).toBeNull();
   });
 });

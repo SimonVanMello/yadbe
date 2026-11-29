@@ -6,6 +6,7 @@ import {
   type EngineInfo,
   type TlsMode,
 } from './model';
+import { scopeCounts } from '../explorer/explorerScope';
 import { parseSearchUrl } from './searchModel';
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -32,6 +33,7 @@ export const ADVANCED_FIELDS = [
   'keepAlive',
 ] as const;
 export const ENVIRONMENT_FIELDS = ['environmentLabel'] as const;
+export const SCOPE_FIELDS = ['explorerScope'] as const;
 
 const SEPARATOR = ' · ';
 
@@ -148,6 +150,44 @@ export function advancedSummary(
   }
   return {
     text: parts.length > 0 ? parts.join(SEPARATOR) : t('connection.section.defaults'),
+    modified: parts.length > 0,
+  };
+}
+
+/** Whether the form chooses what the explorer shows: SQL servers with databases or schemas. */
+export function hasScopeSection(info: EngineInfo): boolean {
+  const { capabilities } = info;
+  return (
+    capabilities.family === 'sql' &&
+    !capabilities.usesFile &&
+    (capabilities.multipleDatabases || capabilities.schemas)
+  );
+}
+
+/** Explorer: how many databases are shown, and in how many the schemas are a choice. */
+export function scopeSummary(
+  draft: ConnectionDraft,
+  info: EngineInfo,
+  t: Translate,
+): SectionSummary {
+  const counts = scopeCounts(draft.explorerScope);
+  const parts: string[] = [];
+  if (counts.databases !== null) {
+    parts.push(
+      counts.databases === 0
+        ? t('connection.section.scopeNoDatabase')
+        : t('connection.section.scopeDatabases', { count: counts.databases }),
+    );
+  }
+  if (counts.schemaChoices > 0) {
+    parts.push(
+      info.capabilities.multipleDatabases
+        ? t('connection.section.scopeSchemaChoices', { count: counts.schemaChoices })
+        : t('connection.section.scopeSchemas'),
+    );
+  }
+  return {
+    text: parts.length > 0 ? parts.join(SEPARATOR) : t('connection.section.scopeAll'),
     modified: parts.length > 0,
   };
 }

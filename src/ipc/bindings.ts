@@ -84,6 +84,13 @@ export const commands = {
 	/**  Aborts a running `test_connection` (it then fails with `cancelled`). */
 	cancelTestConnection: (requestId: string) => typedError<null, YadbeError>(__TAURI_INVOKE("cancel_test_connection", { requestId })),
 	/**
+	 *  Lists what the explorer of a definition (saved or not, SQL family) could show: its
+	 *  databases, and the schemas of `schemasOf` (`null`: of the database it opens on). Connects
+	 *  like `test_connection`, with the same secrets, and closes; `cancel_test_connection` with
+	 *  `requestId` aborts it. A database whose schemas cannot be read carries its error.
+	 */
+	listConnectionScope: (requestId: string, definition: ConnectionDefinition, password: { kind: "value"; value: Secret } | { kind: "pending"; id: string } | null, connectionId: string | null, tunnelSecrets: TunnelSecretInput[] | null, schemasOf: string[] | null) => typedError<ConnectionScope, YadbeError>(__TAURI_INVOKE("list_connection_scope", { requestId, definition, password, connectionId, tunnelSecrets, schemasOf })),
+	/**
 	 *  Opens a saved connection. `password` (typed at connect time) is kept for the session;
 	 *  without it, the session or keychain secret is used. State changes are also pushed as
 	 *  `connection-state-changed`.
@@ -1379,6 +1386,8 @@ export type ConnectionDefinition = {
 	 *  authentication and the URL's path; `null` for the other families.
 	 */
 	search?: SearchSettings | null,
+	/**  The databases and schemas the explorer shows (SQL family); `null`: all of them. */
+	explorerScope?: ExplorerScope | null,
 };
 
 /**  A folder of connections; groups can nest. */
@@ -1443,6 +1452,16 @@ export type ConnectionScan = {
 	path: string,
 	connections: FoundConnection[],
 	skipped: SkippedEntry[],
+};
+
+/**  What a connection's explorer could show, for the form that chooses it. */
+export type ConnectionScope = {
+	databases: DatabaseInfo[],
+	/**
+	 *  The schemas of the databases asked for, in the order asked; empty on engines without
+	 *  schemas.
+	 */
+	schemas: DatabaseSchemas[],
 };
 
 export type ConnectionSourceInfo = {
@@ -1674,6 +1693,13 @@ export type DatabaseInfo = {
 	/**  The user may connect to it (otherwise expanding it fails). */
 	accessible: boolean,
 	comment: string | null,
+};
+
+export type DatabaseSchemas = {
+	database: string,
+	schemas: SchemaInfo[],
+	/**  Why the schemas could not be read (the database cannot be opened…). */
+	error: YadbeError | null,
 };
 
 /**  Where the text of a DDL view comes from. */
@@ -2300,6 +2326,18 @@ export type ExplainResult = {
 	/**  What yadbe sent (also in the statement log), e.g. `EXPLAIN (FORMAT JSON) …`. */
 	sent: string,
 	durationMs: number | null,
+};
+
+/**
+ *  What the explorer of a SQL connection shows: a choice of databases and, per database, of
+ *  schemas. Only the display is concerned: queries, the palette and the autocomplete still
+ *  see everything.
+ */
+export type ExplorerScope = {
+	/**  The databases shown, by name; `null`: all of them, those created later included. */
+	databases?: string[] | null,
+	/**  The schemas shown in a database; a database not listed shows all of its schemas. */
+	schemas?: ScopeSchemas[],
 };
 
 /**
@@ -4587,6 +4625,11 @@ export type SchemaInfo = {
 	system: boolean,
 	owner: string | null,
 	comment: string | null,
+};
+
+export type ScopeSchemas = {
+	database: string,
+	schemas: string[],
 };
 
 /**  Why a script stopped, and where. */

@@ -162,6 +162,43 @@ describe('mock sessions', () => {
     expect(await test('localhost')).toBeNull();
   });
 
+  it('lists the scope of an unsaved definition, schemas database by database', async () => {
+    const definition = {
+      ...blankDefinition('postgres', 't'),
+      host: 'localhost',
+      database: 'app_dev',
+    };
+    const password = { kind: 'value', value: 'pw' } as const;
+    const first = await unwrap(
+      commands.listConnectionScope('s1', definition, password, null, null, null),
+    );
+    expect(first.databases.find((d) => d.current)?.name).toBe('app_dev');
+    expect(first.schemas.map((s) => s.database)).toEqual(['app_dev']);
+    expect(first.schemas[0]?.schemas.some((s) => s.name === 'sales')).toBe(true);
+    const other = await unwrap(
+      commands.listConnectionScope('s2', definition, password, null, null, [
+        'analytics_archive',
+        'postgres',
+      ]),
+    );
+    expect(other.schemas[0]?.error?.code).toBe('queryFailed');
+    expect(other.schemas[1]?.schemas.some((s) => s.name === 'public')).toBe(true);
+    expect(
+      await errorCode(
+        unwrap(
+          commands.listConnectionScope(
+            's3',
+            { ...blankDefinition('mongodb', 'm'), host: 'localhost', auth: 'none' },
+            null,
+            null,
+            null,
+            null,
+          ),
+        ),
+      ),
+    ).toBe('sqlOnly');
+  });
+
   it('cancels a running test', async () => {
     mockBackend.setLatency(1000);
     const running = unwrap(

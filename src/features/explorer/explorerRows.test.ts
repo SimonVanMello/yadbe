@@ -10,6 +10,7 @@ import {
   type ExplorerRow,
   type MetaSource,
 } from './explorerRows';
+import type { Scope } from './explorerScope';
 import { catalogSource } from './testSource';
 
 const ORDERS = { database: 'app_dev', schema: 'shop', name: 'orders' } as const;
@@ -24,6 +25,7 @@ interface Setup {
   showSystem?: boolean;
   exhaustive?: boolean;
   fetching?: boolean;
+  scope?: Scope;
 }
 
 function rows({
@@ -33,9 +35,13 @@ function rows({
   showSystem = false,
   exhaustive = false,
   fetching = true,
+  scope = null,
 }: Setup): ExplorerRow[] {
   const open = new Set(expanded);
-  const nodes = buildNodes({ levels, showSystem, expanded: open, source, exhaustive }, fetching);
+  const nodes = buildNodes(
+    { levels, showSystem, expanded: open, source, exhaustive, scope },
+    fetching,
+  );
   return flattenNodes(nodes, { connectionId: 'c', level: 2, expanded: open, open: false });
 }
 
@@ -441,5 +447,42 @@ describe('pinned objects (F-027)', () => {
     );
     const group = nodes[0];
     expect(group?.children?.[0]?.body).toMatchObject({ type: 'pinned', missing: false });
+  });
+});
+
+describe('the choice of databases and schemas of a connection', () => {
+  it('shows only the databases and schemas chosen', () => {
+    const { source } = pg();
+    const list = rows({
+      source,
+      expanded: [nodeKeys.database('app_dev')],
+      scope: {
+        databases: ['app_dev', 'postgres'],
+        schemas: [{ database: 'app_dev', schemas: ['sales', 'public'] }],
+      },
+    });
+    expect(outline(list)).toEqual([
+      'database:app_dev',
+      '  schema:public',
+      '  schema:sales',
+      'database:postgres',
+    ]);
+  });
+
+  it('says so when the choice hides everything', () => {
+    const { source } = pg();
+    expect(outline(rows({ source, scope: { databases: [], schemas: [] } }))).toEqual([
+      'status:empty',
+    ]);
+    const list = rows({ source, scope: { databases: [], schemas: [] } });
+    expect(list[0]?.type === 'status' && list[0].subject).toBe('scoped');
+
+    const noSchema = rows({
+      source,
+      expanded: [nodeKeys.database('app_dev')],
+      scope: { databases: null, schemas: [{ database: 'app_dev', schemas: [] }] },
+    });
+    const status = noSchema.find((row) => row.type === 'status');
+    expect(status?.type === 'status' && status.subject).toBe('scoped');
   });
 });

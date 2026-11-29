@@ -436,6 +436,7 @@ mod tests {
             mongo: None,
             key_value: None,
             search: None,
+            explorer_scope: None,
         }
     }
 

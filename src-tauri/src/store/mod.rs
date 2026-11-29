@@ -58,8 +58,8 @@ const CONNECTION_COLUMNS: &str = "id, name, engine, group_id, position, host, po
 
 /// Columns only one engine family uses, read with the common ones and written by
 /// `write_family_fields` (v10: MongoDB settings, v11: key-value settings, v13: search
-/// settings).
-const FAMILY_COLUMNS: &str = "mongo_settings, key_value, search_settings";
+/// settings, v15: explorer scope).
+const FAMILY_COLUMNS: &str = "mongo_settings, key_value, search_settings, explorer_scope";
 
 /// Thread-safe handle on the app database. Queries are small: one connection behind a
 /// mutex is enough.
@@ -111,6 +111,10 @@ fn row_to_connection(row: &Row<'_>) -> rusqlite::Result<SavedConnection> {
     let search = search
         .map(|json| serde_json::from_str(&json).map_err(|_| corrupt("search settings", &json)))
         .transpose()?;
+    let explorer_scope: Option<String> = row.get("explorer_scope")?;
+    let explorer_scope = explorer_scope
+        .map(|json| serde_json::from_str(&json).map_err(|_| corrupt("explorer scope", &json)))
+        .transpose()?;
     Ok(SavedConnection {
         id: row.get("id")?,
         family: engine.family(),
@@ -149,6 +153,7 @@ fn row_to_connection(row: &Row<'_>) -> rusqlite::Result<SavedConnection> {
             mongo,
             key_value,
             search,
+            explorer_scope,
         },
         position: row.get("position")?,
         created_at: row.get("created_at")?,
@@ -166,7 +171,7 @@ fn ssh_json(definition: &ConnectionDefinition) -> Result<Option<String>, YadbeEr
 }
 
 /// Writes the family fields of a connection (v10: MongoDB settings, v11: key-value settings,
-/// v13: search settings) next to the common ones.
+/// v13: search settings, v15: explorer scope) next to the common ones.
 fn write_family_fields(
     conn: &Connection,
     id: &str,
@@ -187,10 +192,15 @@ fn write_family_fields(
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let scope = definition
+        .explorer_scope
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
     conn.execute(
-        "UPDATE connections SET mongo_settings = ?2, key_value = ?3, search_settings = ?4
-         WHERE id = ?1",
-        params![id, mongo, key_value, search],
+        "UPDATE connections SET mongo_settings = ?2, key_value = ?3, search_settings = ?4,
+         explorer_scope = ?5 WHERE id = ?1",
+        params![id, mongo, key_value, search, scope],
     )?;
     Ok(())
 }
@@ -993,6 +1003,8 @@ mod keyvalue_tests;
 mod library_family_tests;
 #[cfg(test)]
 mod saved_queries_tests;
+#[cfg(test)]
+mod scope_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

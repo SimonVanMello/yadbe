@@ -16,6 +16,7 @@ use yadbe_lib::db::errors::ErrorCode;
 use yadbe_lib::db::value::{Value, ValueKind};
 use yadbe_lib::secrets::{Secret, SecretKind};
 use yadbe_lib::session::ConnectionState;
+use yadbe_lib::session::manager::TunnelSecrets;
 
 fn local(port: u16) -> yadbe_lib::db::config::ConnectionDefinition {
     let mut def = blank(Engine::Postgres, "local");
@@ -454,4 +455,63 @@ async fn reconnects_after_the_server_kills_the_backend_without_replaying() {
         .expect("drop");
     h.manager.disconnect(&id).await;
     assert_eq!(h.states(&id).last(), Some(&ConnectionState::Closed));
+}
+
+#[tokio::test]
+async fn the_scope_of_an_unsaved_definition_lists_schemas_database_by_database() {
+    let Some(url) = pg_url("the_scope_of_an_unsaved_definition_lists_schemas_database_by_database")
+    else {
+        return;
+    };
+    let (def, password) = pg_definition(&url);
+    let h = harness();
+    let scope = h
+        .manager
+        .scope_with_tunnel(
+            "scope-pg".into(),
+            def.clone(),
+            password.clone(),
+            None,
+            TunnelSecrets::new(),
+            None,
+        )
+        .await
+        .expect("scope");
+    let current = scope
+        .databases
+        .iter()
+        .find(|d| d.current)
+        .expect("the database it opened on");
+    assert_eq!(current.name, def.database);
+    // Without a choice: the schemas of the database it opens on.
+    assert_eq!(scope.schemas.len(), 1);
+    assert_eq!(scope.schemas[0].database, def.database);
+    assert!(scope.schemas[0].schemas.iter().any(|s| s.name == "public"));
+
+    // Another database needs a connection of its own; a missing one reports its error.
+    let scope = h
+        .manager
+        .scope_with_tunnel(
+            "scope-pg-2".into(),
+            def,
+            password,
+            None,
+            TunnelSecrets::new(),
+            Some(vec!["template1".into(), "yadbe_no_such_database".into()]),
+        )
+        .await
+        .expect("scope");
+    let template = &scope.schemas[0];
+    assert_eq!(template.database, "template1");
+    assert!(template.error.is_none(), "{:?}", template.error);
+    assert!(template.schemas.iter().any(|s| s.name == "public"));
+    assert!(
+        template
+            .schemas
+            .iter()
+            .any(|s| s.name == "pg_catalog" && s.system)
+    );
+    let missing = &scope.schemas[1];
+    assert!(missing.schemas.is_empty());
+    assert!(missing.error.is_some());
 }

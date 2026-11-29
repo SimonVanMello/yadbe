@@ -1,5 +1,6 @@
 import type {
   CompletionCatalog,
+  ConnectionScope,
   Engine,
   ErrorCode,
   MetaNode,
@@ -426,6 +427,37 @@ export function createMockMeta(deps: MetaDeps) {
 
   return {
     commands,
+    /**
+     * What the explorer of an unsaved definition could show (`listConnectionScope`): a fresh
+     * catalog of the engine, as if opened on `database`; nothing logged, no cache.
+     */
+    scope(engine: Engine, database: string, schemasOf: string[] | null): ConnectionScope {
+      const databases =
+        engine === 'sqlite'
+          ? sqliteFile()
+          : engine === 'mysql'
+            ? mysqlServer(database)
+            : postgresServer(database, null);
+      const hasSchemas =
+        MOCK_ENGINES.find((e) => e.engine === engine)?.capabilities.schemas ?? false;
+      const current = databases.find((d) => d.info.current) ?? databases[0];
+      const wanted = schemasOf ?? (current ? [current.info.name] : []);
+      return clone({
+        databases: databases.map((d) => d.info),
+        schemas: hasSchemas
+          ? wanted.map((name) => {
+              const db = findDatabase(databases, name);
+              return isError(db)
+                ? { database: name, schemas: [], error: db }
+                : {
+                    database: name,
+                    schemas: db.schemas.flatMap((s) => (s.info ? [s.info] : [])),
+                    error: null,
+                  };
+            })
+          : [],
+      });
+    },
     /** The connection dropped and came back: the backend empties its cache and says so. */
     reconnected(connectionId: string): void {
       if (loaded.get(connectionId)?.size) {

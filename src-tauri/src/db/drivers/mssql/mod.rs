@@ -635,6 +635,7 @@ mod tests {
             mongo: None,
             key_value: None,
             search: None,
+            explorer_scope: None,
         }
         .target();
         // tiberius' handshake bound names "TLS negotiation" and "handshake" in its message.

@@ -50,6 +50,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::connections::delete_connection_group,
             commands::sessions::test_connection,
             commands::sessions::cancel_test_connection,
+            commands::sessions::list_connection_scope,
             commands::sessions::connect,
             commands::sessions::connect_with_secrets,
             commands::sessions::disconnect,

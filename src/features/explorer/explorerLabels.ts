@@ -34,6 +34,7 @@ const EMPTY_LABELS: Record<StatusSubject, MessageKey> = {
   kinds: 'explorer.status.empty.kinds',
   objects: 'explorer.status.empty.objects',
   details: 'explorer.status.empty.details',
+  scoped: 'explorer.status.empty.scoped',
 };
 
 export const KIND_ICONS: Record<ObjectKind, IconName> = {

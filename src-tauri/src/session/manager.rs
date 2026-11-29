@@ -1,23 +1,29 @@
 //! `ConnectionManager`: one `ConnectionSession` per open connection, connection tests.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use tokio::sync::Notify;
 
-use crate::db::config::{AuthMethod, ConnectionDefinition, DEFAULT_CONNECT_TIMEOUT_SECS, TlsMode};
-use crate::db::driver::{ConnectRequest, Driver};
+use crate::db::config::{
+    AuthMethod, ConnectTarget, ConnectionDefinition, DEFAULT_CONNECT_TIMEOUT_SECS, TlsMode,
+};
+use crate::db::driver::{Backend, ConnectRequest, Driver, SqlConnection, StatementRecorder};
 use crate::db::drivers;
 use crate::db::engine::{Engine, EngineInfo};
 use crate::db::errors::YadbeError;
+use crate::db::meta::{DatabaseInfo, SchemaInfo};
 use crate::db::tls_identity::TlsIdentity;
 use crate::events::EventSink;
 use crate::secrets::{Secret, SecretKind, SecretStore};
 use crate::session::connection::{ConnectionSession, SessionConfig};
 use crate::session::statement_log::StatementLog;
 use crate::session::tunnel::{self, TunnelSlot};
-use crate::session::{ConnectionState, SessionInfo, TestConnectionResult};
+use crate::session::{
+    ConnectionScope, ConnectionState, DatabaseSchemas, SessionInfo, TestConnectionResult,
+};
 use crate::store::Store;
 use crate::tunnel::{AgentLocation, HostKeys, TunnelConfig, TunnelPhase};
 
@@ -49,6 +55,107 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|e| YadbeError::internal(format!("background task failed: {e}")))?
+}
+
+/// What a probe of a definition (a test, a scope listing) connects with: its tunnel, if any,
+/// is open for as long as the probe runs.
+struct Probe {
+    driver: Arc<dyn Driver>,
+    target: ConnectTarget,
+    password: Option<Secret>,
+    recorder: Arc<dyn StatementRecorder>,
+    tunnel: Option<Arc<crate::tunnel::Tunnel>>,
+}
+
+impl Probe {
+    /// A new connection, on `database` instead of the definition's when given.
+    async fn connect(&self, database: Option<&str>) -> Result<Backend, YadbeError> {
+        let mut other;
+        let target = match database {
+            Some(database) => {
+                other = self.target.clone();
+                database.clone_into(&mut other.database);
+                &other
+            }
+            None => &self.target,
+        };
+        let dialed = Instant::now();
+        self.driver
+            .connect(ConnectRequest {
+                target,
+                password: self.password.as_ref(),
+                recorder: Arc::clone(&self.recorder),
+            })
+            .await
+            .map_err(|err| tunnel::explain(err, self.tunnel.as_deref(), dialed))
+    }
+}
+
+/// The databases a probe sees and the schemas of those asked (see
+/// [`ConnectionManager::scope_with_tunnel`]).
+async fn scope_of(
+    probe: &Probe,
+    main: &Arc<dyn SqlConnection>,
+    per_database: bool,
+    has_schemas: bool,
+    schemas_of: Option<Vec<String>>,
+) -> Result<ConnectionScope, YadbeError> {
+    let introspector = main
+        .introspector()
+        .ok_or_else(YadbeError::not_implemented)?;
+    let databases: Vec<DatabaseInfo> = introspector.databases().await?;
+    let wanted: Vec<String> = match schemas_of {
+        Some(names) => names,
+        None => databases
+            .iter()
+            .find(|d| d.current)
+            .or(databases.first())
+            .map(|d| vec![d.name.clone()])
+            .unwrap_or_default(),
+    };
+    let mut schemas = Vec::new();
+    if has_schemas {
+        for database in wanted {
+            let listed = schemas_on(probe, main, per_database, &databases, &database).await;
+            schemas.push(match listed {
+                Ok(list) => DatabaseSchemas {
+                    database,
+                    schemas: list,
+                    error: None,
+                },
+                Err(error) => DatabaseSchemas {
+                    database,
+                    schemas: Vec::new(),
+                    error: Some(error),
+                },
+            });
+        }
+    }
+    Ok(ConnectionScope { databases, schemas })
+}
+
+/// The schemas of one database, on a connection of its own where the engine needs one.
+async fn schemas_on(
+    probe: &Probe,
+    main: &Arc<dyn SqlConnection>,
+    per_database: bool,
+    databases: &[DatabaseInfo],
+    database: &str,
+) -> Result<Vec<SchemaInfo>, YadbeError> {
+    let current = databases.iter().any(|d| d.current && d.name == database);
+    if !per_database || current {
+        let introspector = main
+            .introspector()
+            .ok_or_else(YadbeError::not_implemented)?;
+        return introspector.schemas(database).await;
+    }
+    let conn = probe.connect(Some(database)).await?.into_sql()?;
+    let result = match conn.introspector() {
+        Some(introspector) => introspector.schemas(database).await,
+        None => Err(YadbeError::not_implemented()),
+    };
+    conn.close().await;
+    result
 }
 
 impl ConnectionManager {
@@ -295,83 +402,147 @@ impl ConnectionManager {
         connection_id: Option<String>,
         tunnel_secrets: TunnelSecrets,
     ) -> Result<TestConnectionResult, YadbeError> {
+        let started = Instant::now();
+        let server_version = self
+            .probe(
+                request_id,
+                definition,
+                password,
+                connection_id,
+                tunnel_secrets,
+                |probe| async move {
+                    let conn = probe.connect(None).await?;
+                    let link = conn.as_link();
+                    let ping = link.ping().await;
+                    let version = link.server_version().to_owned();
+                    link.close().await;
+                    ping.map(|()| version)
+                },
+            )
+            .await?;
+        Ok(TestConnectionResult {
+            server_version,
+            duration_ms: (started.elapsed().as_secs_f64() * 1000.0).round(),
+        })
+    }
+
+    /// The databases of a definition, saved or not, and the schemas of `schemas_of` (`None`:
+    /// of the database it opens on), for the form that chooses what the explorer shows. Same
+    /// secrets, tunnel and cancellation as a test; a database the user cannot open gets its
+    /// error instead of its schemas.
+    pub async fn scope_with_tunnel(
+        &self,
+        request_id: String,
+        definition: ConnectionDefinition,
+        password: Option<Secret>,
+        connection_id: Option<String>,
+        tunnel_secrets: TunnelSecrets,
+        schemas_of: Option<Vec<String>>,
+    ) -> Result<ConnectionScope, YadbeError> {
+        let dialect = definition
+            .engine
+            .sql_dialect()
+            .ok_or_else(YadbeError::sql_only)?;
+        let per_database = dialect.meta_capabilities().connection_per_database;
+        let has_schemas = dialect.capabilities().schemas;
+        self.probe(
+            request_id,
+            definition,
+            password,
+            connection_id,
+            tunnel_secrets,
+            move |probe| async move {
+                let main = probe.connect(None).await?.into_sql()?;
+                let result = scope_of(&probe, &main, per_database, has_schemas, schemas_of).await;
+                main.close().await;
+                result
+            },
+        )
+        .await
+    }
+
+    /// Opens what a definition needs (secrets, TLS identity, SSH tunnel) for one piece of
+    /// `work` that connects as it likes, then closes the tunnel. `request_id` cancels it.
+    async fn probe<T, F, Fut>(
+        &self,
+        request_id: String,
+        definition: ConnectionDefinition,
+        password: Option<Secret>,
+        connection_id: Option<String>,
+        tunnel_secrets: TunnelSecrets,
+        work: F,
+    ) -> Result<T, YadbeError>
+    where
+        F: FnOnce(Arc<Probe>) -> Fut,
+        Fut: Future<Output = Result<T, YadbeError>>,
+    {
         let driver = self.driver(definition.engine)?;
         let password = self
             .password(&definition, connection_id.as_deref(), password)
             .await?;
         let cancel = Arc::new(Notify::new());
         lock(&self.tests).insert(request_id.clone(), Arc::clone(&cancel));
-        let mut target = definition.target_with_timeout(self.default_connect_timeout().await);
-        target.tls_identity = self
-            .tls_identity(&definition, connection_id.as_deref(), &tunnel_secrets)
-            .await?;
-        let tunnel_config = self
-            .tunnel_config(
-                &definition,
-                connection_id.as_deref(),
-                &tunnel_secrets,
-                target.connect_timeout,
-            )
-            .await?;
-        let recorder = self
-            .log
-            .recorder(connection_id.clone(), definition.name.clone());
-        let started = Instant::now();
-        let slot = tunnel_config.map(|config| {
-            let template = definition
-                .ssh
-                .as_ref()
-                .map(|ssh| ssh.status(TunnelPhase::Down));
-            TunnelSlot::new(
-                config,
-                Arc::clone(&self.host_keys),
-                template.unwrap_or(crate::tunnel::TunnelStatus {
-                    phase: TunnelPhase::Down,
-                    endpoint: String::new(),
-                    jump: None,
-                }),
-            )
-        });
-        let attempt = async {
-            let tunnel = match &slot {
-                Some(slot) => {
-                    let tunnel = slot.ensure(&*recorder, || {}).await?;
-                    target.dial = Some(tunnel.local_addr());
-                    Some(tunnel)
-                }
-                None => None,
+        let result = async {
+            let mut target = definition.target_with_timeout(self.default_connect_timeout().await);
+            target.tls_identity = self
+                .tls_identity(&definition, connection_id.as_deref(), &tunnel_secrets)
+                .await?;
+            let tunnel_config = self
+                .tunnel_config(
+                    &definition,
+                    connection_id.as_deref(),
+                    &tunnel_secrets,
+                    target.connect_timeout,
+                )
+                .await?;
+            let recorder = self
+                .log
+                .recorder(connection_id.clone(), definition.name.clone());
+            let slot = tunnel_config.map(|config| {
+                let template = definition
+                    .ssh
+                    .as_ref()
+                    .map(|ssh| ssh.status(TunnelPhase::Down));
+                TunnelSlot::new(
+                    config,
+                    Arc::clone(&self.host_keys),
+                    template.unwrap_or(crate::tunnel::TunnelStatus {
+                        phase: TunnelPhase::Down,
+                        endpoint: String::new(),
+                        jump: None,
+                    }),
+                )
+            });
+            let attempt = async {
+                let tunnel = match &slot {
+                    Some(slot) => {
+                        let tunnel = slot.ensure(&*recorder, || {}).await?;
+                        target.dial = Some(tunnel.local_addr());
+                        Some(tunnel)
+                    }
+                    None => None,
+                };
+                let probe = Arc::new(Probe {
+                    driver,
+                    target,
+                    password,
+                    recorder: Arc::clone(&recorder),
+                    tunnel,
+                });
+                work(probe).await
             };
-            let dialed = Instant::now();
-            let result = async {
-                let conn = driver
-                    .connect(ConnectRequest {
-                        target: &target,
-                        password: password.as_ref(),
-                        recorder: Arc::clone(&recorder),
-                    })
-                    .await
-                    .map_err(|err| tunnel::explain(err, tunnel.as_deref(), dialed))?;
-                let link = conn.as_link();
-                let ping = link.ping().await;
-                let version = link.server_version().to_owned();
-                link.close().await;
-                ping.map(|()| version)
-            }
-            .await;
+            let result = tokio::select! {
+                result = attempt => result,
+                () = cancel.notified() => Err(YadbeError::cancelled()),
+            };
             if let Some(slot) = &slot {
                 slot.close(&*recorder).await;
             }
             result
-        };
-        let result = tokio::select! {
-            result = attempt => result,
-            () = cancel.notified() => Err(YadbeError::cancelled()),
-        };
+        }
+        .await;
         lock(&self.tests).remove(&request_id);
-        result.map(|server_version| TestConnectionResult {
-            server_version,
-            duration_ms: (started.elapsed().as_secs_f64() * 1000.0).round(),
-        })
+        result
     }
 
     pub fn cancel_test(&self, request_id: &str) {

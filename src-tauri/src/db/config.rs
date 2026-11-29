@@ -239,6 +239,9 @@ pub struct ConnectionDefinition {
     /// authentication and the URL's path; `null` for the other families.
     #[serde(default)]
     pub search: Option<SearchSettings>,
+    /// The databases and schemas the explorer shows (SQL family); `null`: all of them.
+    #[serde(default)]
+    pub explorer_scope: Option<ExplorerScope>,
     // The fields only one engine family has (replica set, key delimiter, API key kind…) go
     // here the way `ssh` does: one `Option` per family with `#[serde(default)]`, kept as JSON
     // in a column that a migration adds (`ALTER TABLE connections ADD COLUMN`), so existing
@@ -258,6 +261,69 @@ pub struct KeyValueSettings {
     /// preference.
     #[serde(default)]
     pub key_delimiter: Option<String>,
+}
+
+/// What the explorer of a SQL connection shows: a choice of databases and, per database, of
+/// schemas. Only the display is concerned: queries, the palette and the autocomplete still
+/// see everything.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerScope {
+    /// The databases shown, by name; `null`: all of them, those created later included.
+    #[serde(default)]
+    pub databases: Option<Vec<String>>,
+    /// The schemas shown in a database; a database not listed shows all of its schemas.
+    #[serde(default)]
+    pub schemas: Vec<ScopeSchemas>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeSchemas {
+    pub database: String,
+    pub schemas: Vec<String>,
+}
+
+/// Most names an explorer scope may hold, databases and schemas together.
+pub const MAX_SCOPE_NAMES: usize = 10_000;
+
+impl ExplorerScope {
+    /// Drops empty and repeated names and the schema lists of databases not shown; `None`
+    /// when nothing is left to restrict.
+    fn normalized(self) -> Result<Option<Self>, YadbeError> {
+        fn clean(names: Vec<String>) -> Vec<String> {
+            let mut seen = std::collections::HashSet::new();
+            names
+                .into_iter()
+                .filter(|n| !n.is_empty() && seen.insert(n.clone()))
+                .collect()
+        }
+        let databases = self.databases.map(clean);
+        let mut seen = std::collections::HashSet::new();
+        let schemas: Vec<ScopeSchemas> = self
+            .schemas
+            .into_iter()
+            .filter(|s| !s.database.is_empty() && seen.insert(s.database.clone()))
+            .filter(|s| {
+                databases
+                    .as_ref()
+                    .is_none_or(|shown| shown.contains(&s.database))
+            })
+            .map(|s| ScopeSchemas {
+                database: s.database,
+                schemas: clean(s.schemas),
+            })
+            .collect();
+        let count = databases.as_ref().map_or(0, Vec::len)
+            + schemas.iter().map(|s| s.schemas.len() + 1).sum::<usize>();
+        if count > MAX_SCOPE_NAMES {
+            return Err(YadbeError::invalid_argument(
+                format!("The explorer scope lists more than {MAX_SCOPE_NAMES} names."),
+                format!("La sélection de l'explorateur dépasse {MAX_SCOPE_NAMES} noms."),
+            ));
+        }
+        Ok((databases.is_some() || !schemas.is_empty()).then_some(Self { databases, schemas }))
+    }
 }
 
 /// Longest key delimiter a connection may set.
@@ -285,6 +351,11 @@ impl ConnectionDefinition {
             self.tls_client_key_path = None;
         }
         self.group_id = self.group_id.filter(|g| !g.is_empty());
+        // Only the SQL explorer has databases and schemas to choose from.
+        self.explorer_scope = match self.explorer_scope.take() {
+            Some(scope) if self.engine.family() == EngineFamily::Sql => scope.normalized()?,
+            _ => None,
+        };
 
         if self.name.is_empty() {
             return Err(YadbeError::invalid_argument(
@@ -610,6 +681,7 @@ pub(crate) fn sample_definition(engine: Engine) -> ConnectionDefinition {
         mongo: None,
         key_value: None,
         search: None,
+        explorer_scope: None,
     }
 }
 
@@ -617,6 +689,66 @@ pub(crate) fn sample_definition(engine: Engine) -> ConnectionDefinition {
 mod tests {
     use super::*;
     use crate::db::errors::ErrorCode;
+
+    fn scope(databases: Option<&[&str]>, schemas: &[(&str, &[&str])]) -> ExplorerScope {
+        ExplorerScope {
+            databases: databases.map(|d| d.iter().map(|&n| n.to_owned()).collect()),
+            schemas: schemas
+                .iter()
+                .map(|(database, names)| ScopeSchemas {
+                    database: (*database).to_owned(),
+                    schemas: names.iter().map(|&n| n.to_owned()).collect(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn an_explorer_scope_is_cleaned_and_kept_by_the_sql_family_only() {
+        let mut def = sample_definition(Engine::Postgres);
+        def.explorer_scope = Some(scope(
+            Some(&["shop", "", "shop", "hr"]),
+            &[
+                ("shop", &["sales", "sales", ""]),
+                ("shop", &["ignored"]),
+                // Not a database shown: its schemas say nothing.
+                ("archive", &["old"]),
+            ],
+        ));
+        let def = def.normalized().expect("valid");
+        assert_eq!(
+            def.explorer_scope,
+            Some(scope(Some(&["shop", "hr"]), &[("shop", &["sales"])]))
+        );
+
+        // Nothing left to restrict: no scope.
+        let mut all = sample_definition(Engine::Postgres);
+        all.explorer_scope = Some(scope(None, &[("", &["x"])]));
+        assert_eq!(all.normalized().expect("valid").explorer_scope, None);
+
+        // An empty choice is a choice: no database shown.
+        let mut none = sample_definition(Engine::Mysql);
+        none.explorer_scope = Some(scope(Some(&[]), &[]));
+        assert_eq!(
+            none.normalized().expect("valid").explorer_scope,
+            Some(scope(Some(&[]), &[]))
+        );
+
+        let mut mongo = sample_definition(Engine::Mongodb);
+        mongo.explorer_scope = Some(scope(Some(&["shop"]), &[]));
+        assert_eq!(mongo.normalized().expect("valid").explorer_scope, None);
+
+        let mut huge = sample_definition(Engine::Postgres);
+        let names: Vec<String> = (0..=MAX_SCOPE_NAMES).map(|i| format!("db{i}")).collect();
+        huge.explorer_scope = Some(ExplorerScope {
+            databases: Some(names),
+            schemas: Vec::new(),
+        });
+        assert_eq!(
+            huge.normalized().map_err(|e| e.code),
+            Err(ErrorCode::InvalidArgument)
+        );
+    }
 
     #[test]
     fn normalizes_and_validates() {

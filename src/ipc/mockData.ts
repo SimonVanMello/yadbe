@@ -326,6 +326,7 @@ export function blankDefinition(engine: Engine, name = ''): ConnectionDefinition
     historyEnabled: true,
     ssh: null,
     mongo: null,
+    explorerScope: null,
   };
 }
 

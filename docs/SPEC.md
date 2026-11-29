@@ -174,6 +174,7 @@ Priorities: **MVP** (daily use), **V1** (public release), **V2** (after v1).
 | F-025 | Table properties: row estimate, size on disk, last analyze/vacuum (when the engine exposes them). | V1 |
 | F-026 | Drop / truncate / rename from the tree, with a confirmation showing the exact statement and requiring the object name for `DROP` on a prod-tagged connection. | V1 |
 | F-027 | Pin objects and schemas at the top; hide system schemas by default. | V1 |
+| F-028 | Per SQL connection, choose in its form the databases and schemas the explorer shows: listed from the server with what the form says (saved or not, like a test), checked one by one, schemas per database. Nothing chosen shows everything, databases created later included. Display only: queries, palette and autocomplete still see everything. | V1 |
 
 ### 5.3 SQL editor
 

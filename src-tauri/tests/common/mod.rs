@@ -201,6 +201,7 @@ pub fn blank(engine: Engine, name: &str) -> ConnectionDefinition {
         mongo: None,
         key_value: None,
         search: None,
+        explorer_scope: None,
     }
 }
 

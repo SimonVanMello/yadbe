@@ -3,7 +3,9 @@ import { useId } from 'react';
 import { useT } from '../../i18n/useT';
 import { Field } from '../../ui/Field';
 import { Select } from '../../ui/Select';
+import { ExplorerScopeSection } from './ExplorerScopeSection';
 import { FamilyLayout } from './FamilyLayout';
+import { hasScopeSection } from './connectionSections';
 import { ServerFields } from './ServerFields';
 import { SqliteFields } from './SqliteFields';
 import { SshFields } from './SshFields';
@@ -94,6 +96,17 @@ export function SqlConnectionFields({
             />
           )}
         </>
+      }
+      scope={
+        hasScopeSection(info) ? (
+          <ExplorerScopeSection
+            draft={draft}
+            info={info}
+            onChange={(explorerScope) => {
+              onChange({ explorerScope });
+            }}
+          />
+        ) : undefined
       }
       ssh={
         <SshFields
