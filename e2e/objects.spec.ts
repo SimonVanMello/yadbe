@@ -225,6 +225,10 @@ for (const { name, colorScheme } of THEMES) {
 
       await menuOf(page, /^warehouses$/);
       await page.getByRole('menuitem', { name: 'Rename…' }).click();
+      // Typing before the field has the focus sends the keys elsewhere under load.
+      await expect(
+        tree(page).getByRole('textbox', { name: 'New name of warehouses' }),
+      ).toBeFocused();
       await page.keyboard.type('depots');
       await page.keyboard.press('Enter');
       await page
