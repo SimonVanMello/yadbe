@@ -1054,7 +1054,7 @@ async fn dangerous_requests_are_confirmed_with_their_effect() {
         );
         assert_eq!(found[0].kind, SearchDangerKind::DeleteIndex);
         assert!(
-            found[0].effect.en.contains("2 index") && found[0].effect.en.contains("32 documents"),
+            found[0].effect.en.contains("2 indices") && found[0].effect.en.contains("32 documents"),
             "{}",
             found[0].effect.en
         );
@@ -1088,7 +1088,7 @@ async fn dangerous_requests_are_confirmed_with_their_effect() {
         let delete = "DELETE /yadbe-danger-a,yadbe-danger-b,yadbe-danger-c\n";
         let found = dangers(bench.console("danger", delete, false).await);
         assert!(
-            found[0].effect.en.contains("3 index"),
+            found[0].effect.en.contains("3 indices"),
             "{}",
             found[0].effect.en
         );
