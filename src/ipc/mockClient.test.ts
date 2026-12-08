@@ -146,6 +146,8 @@ describe('mock sessions', () => {
             'r0',
             { ...blankDefinition('redis', 'r'), host: 'localhost', username: 'reader' },
             null,
+            null,
+            null,
           ),
         ),
       ),
@@ -154,6 +156,8 @@ describe('mock sessions', () => {
       commands.testConnection(
         'r0',
         { ...blankDefinition('redis', 'r'), host: 'localhost', username: '' },
+        null,
+        null,
         null,
       ),
     );

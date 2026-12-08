@@ -129,6 +129,9 @@ export async function findOverflows(
       // (without an ellipsis) when the parent hides its overflow. A parent that scrolls is fine.
       const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll';
       const hides = (overflow: string) => overflow === 'hidden' || overflow === 'clip';
+      // A line clamp ends its last line with an ellipsis: the inline runs below it (syntax
+      // colours, search marks) are cut on purpose.
+      const lineClamped = style.getPropertyValue('-webkit-line-clamp') !== 'none';
       for (const child of element.children) {
         if (child instanceof SVGElement || child.closest(ignore)) continue;
         const childStyle = getComputedStyle(child);
@@ -141,11 +144,11 @@ export async function findOverflows(
         const byY = Math.max(box.bottom - rect.bottom, rect.top - box.top);
         const ellipsis =
           style.textOverflow === 'ellipsis' || childStyle.textOverflow === 'ellipsis';
-        for (const [by, overflow] of [
-          [byX, style.overflowX],
-          [byY, style.overflowY],
+        for (const [by, overflow, clampedAway] of [
+          [byX, style.overflowX, false],
+          [byY, style.overflowY, lineClamped],
         ] as const) {
-          if (by <= tolerance || scrolls(overflow)) continue;
+          if (by <= tolerance || scrolls(overflow) || clampedAway) continue;
           if (!hides(overflow)) {
             found.push({ kind: 'outside', element: describe(child), text: textOf(child), by });
           } else if (!ellipsis && textOf(child) !== '') {
