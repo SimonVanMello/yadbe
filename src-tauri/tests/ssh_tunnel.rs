@@ -1,6 +1,7 @@
 //! SSH tunnels (F-010) against real OpenSSH servers (`dev/ssh-test.sh`, then
 //! `YADBE_TEST_SSH_DIR` / `YADBE_TEST_SSH_PORT`) in front of PostgreSQL (`YADBE_TEST_PG_URL`)
-//! and SQL Server (`YADBE_TEST_MSSQL_URL`). Missing servers: the tests print SKIPPED.
+//! SQL Server (`YADBE_TEST_MSSQL_URL`), MySQL (`YADBE_TEST_MYSQL_URL`) and Elasticsearch
+//! (`YADBE_TEST_ES_URL`, `YADBE_TEST_ES_CA`). Missing servers: the tests print SKIPPED.
 //!
 //! The database host and port are the test URL's, as seen from the SSH server (the same
 //! machine here). Tests never read the user's `~/.ssh`: host keys are trusted in the test
@@ -24,6 +25,11 @@ use yadbe_lib::events::BackendEvent;
 use yadbe_lib::secrets::{MemoryKeychain, Secret, SecretKind, SecretStore};
 use yadbe_lib::session::manager::TunnelSecrets;
 use yadbe_lib::session::query_model::{ExecuteScope, ExecutionStatus, ResultLimits, ResumeMode};
+use yadbe_lib::session::result_store::ResultStore;
+use yadbe_lib::session::search::SearchService;
+use yadbe_lib::session::search::model::{
+    ConsoleBody, ConsoleResponse, IndexPaging, IndexQuery, IndexQueryMode, SearchConsoleOutcome,
+};
 use yadbe_lib::session::statement_log::StatementLog;
 use yadbe_lib::session::{ConnectionManager, ConnectionState, QueryRunner, SessionConfig};
 use yadbe_lib::store::Store;
@@ -923,4 +929,212 @@ async fn elasticsearch_through_the_tunnel() {
         version.starts_with("Elasticsearch") || version.starts_with("OpenSearch"),
         "{version}"
     );
+}
+
+/// What a console run answered, each request's status or error.
+async fn es_console(
+    search: &SearchService,
+    tab: &str,
+    id: &str,
+    text: &str,
+    confirmed: bool,
+) -> Vec<ConsoleResponse> {
+    match search
+        .console_run(tab, id, text, None, confirmed)
+        .await
+        .expect("console run")
+    {
+        SearchConsoleOutcome::Ran {
+            responses, failure, ..
+        } => {
+            assert!(failure.is_none(), "{failure:?}");
+            responses
+        }
+        other => panic!("expected a run: {other:?}"),
+    }
+}
+
+fn raw(response: &ConsoleResponse) -> &str {
+    match &response.body {
+        ConsoleBody::Json { raw, .. } => raw,
+        ConsoleBody::Text { text, .. } => text,
+        ConsoleBody::Empty => "",
+    }
+}
+
+/// Searches on `index` running on the server, seen from another console tab.
+async fn es_running(search: &SearchService, id: &str, index: &str) -> usize {
+    let answers = es_console(
+        search,
+        "tasks",
+        id,
+        "GET /_tasks?actions=*search*&detailed=true&group_by=none\n",
+        false,
+    )
+    .await;
+    assert_eq!(answers[0].status, Some(200), "{:?}", answers[0].error);
+    raw(&answers[0]).matches(index).count()
+}
+
+/// What working on a remote cluster takes, through the tunnel: writes, pages past the
+/// 10 000-hit window on a point in time, concurrent requests on one SSH connection, a slow
+/// search cancelled on the server, and a dropped SSH link that the session reopens.
+#[tokio::test]
+async fn elasticsearch_pages_cancel_and_reconnect_through_the_tunnel() {
+    let test = "elasticsearch_pages_cancel_and_reconnect_through_the_tunnel";
+    let Some(ssh) = ssh(test) else { return };
+    let url = match std::env::var("YADBE_TEST_ES_URL") {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => {
+            skip(test, "YADBE_TEST_ES_URL is not set");
+            return;
+        }
+    };
+    let (mut def, password) = common::from_url(&url);
+    def.ca_cert_path = std::env::var("YADBE_TEST_ES_CA").ok();
+    let env = env(&ssh);
+    let relay = Relay::start(ssh.port).await;
+    env.trust(relay.port, &ssh.dir.join("host_ed25519.pub"));
+    def.ssh = Some(tunnel(ssh.hop(relay.port, SshAuthMethod::Agent, None)));
+    let (b, _) = env.bench(def, password, TunnelSecrets::new()).await;
+    let results = Arc::new(ResultStore::default());
+    let search = Arc::new(SearchService::new(
+        Arc::clone(&b.manager),
+        Arc::clone(&results),
+        b.history.clone(),
+    ));
+    let id = b.connection_id.clone();
+    let index = "yadbe-tunnel-es";
+
+    // Writes through the tunnel: 12 000 documents, past the default result window.
+    es_console(&search, "setup", &id, &format!("DELETE /{index}\n"), true).await;
+    let mut setup = format!(
+        "PUT /{index}\n{{\"settings\":{{\"number_of_shards\":2,\"number_of_replicas\":0}},\"mappings\":{{\"properties\":{{\"n\":{{\"type\":\"long\"}}}}}}}}\n"
+    );
+    for chunk in (0..12_000).collect::<Vec<u32>>().chunks(4000) {
+        setup.push_str(&format!("\nPOST /{index}/_bulk\n"));
+        for i in chunk {
+            setup.push_str(&format!(
+                "{{\"index\":{{\"_id\":\"d{i}\"}}}}\n{{\"n\":{i}}}\n"
+            ));
+        }
+    }
+    setup.push_str(&format!("\nPOST /{index}/_refresh\n"));
+    for answer in es_console(&search, "setup", &id, &setup, false).await {
+        assert_eq!(
+            answer.status,
+            Some(200),
+            "{} {:?}",
+            answer.path,
+            answer.error
+        );
+        assert!(!raw(&answer).contains("\"errors\":true"), "{}", answer.path);
+    }
+
+    // Every page, on a point in time: no document twice, none missing.
+    let info = search.open_index("pages", &id, index).await.expect("open");
+    assert_eq!(info.paging, IndexPaging::PointInTime);
+    let q = IndexQuery {
+        mode: IndexQueryMode::Dsl,
+        text: String::new(),
+        source: String::new(),
+        sort: Vec::new(),
+        page_size: 1000,
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut page = 0;
+    loop {
+        let result = search
+            .fetch_page("pages", &id, index, q.clone(), page)
+            .await
+            .unwrap_or_else(|e| panic!("page {page}: {e:?}"));
+        let stored = results
+            .get(result.documents.result.result_id)
+            .expect("result");
+        let at = stored
+            .columns()
+            .iter()
+            .position(|c| c.name == "_id")
+            .expect("_id");
+        for row in stored.rows(0, stored.row_count()) {
+            assert!(seen.insert(format!("{:?}", row[at])), "page {page} repeats");
+        }
+        page += 1;
+        if !result.has_more {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 12_000);
+
+    // Requests at once: the HTTP pool opens several connections, all on one SSH connection.
+    let counts: Vec<_> = (0..4)
+        .map(|i| {
+            let (search, id, q) = (Arc::clone(&search), id.clone(), q.clone());
+            tokio::spawn(async move { search.count(&format!("count{i}"), &id, index, q).await })
+        })
+        .collect();
+    for count in counts {
+        assert_eq!(count.await.expect("joined").expect("count"), 12_000.0);
+    }
+    assert_eq!(
+        relay.accepted.load(Ordering::SeqCst),
+        1,
+        "one SSH connection"
+    );
+
+    // A slow search, cancelled: the task cancel reaches the server through the tunnel.
+    let slow = format!(
+        "POST /{index}/_search\n{{\"size\":1,\"query\":{{\"bool\":{{\"filter\":{{\"script\":{{\"script\":{{\"source\":\"long x = 0; for (int i = 0; i < 900000; ++i) {{ x += i; }} return x > 0;\"}}}}}}}}}}}}\n"
+    );
+    let run = {
+        let (search, id) = (Arc::clone(&search), id.clone());
+        tokio::spawn(async move { es_console(&search, "slow", &id, &slow, false).await })
+    };
+    let started = Instant::now();
+    while es_running(&search, &id, index).await == 0 {
+        assert!(started.elapsed() < Duration::from_secs(20), "never started");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    search.cancel("slow");
+    let answers = run.await.expect("joined");
+    assert_eq!(
+        answers[0].error.as_ref().map(|e| e.code),
+        Some(ErrorCode::Cancelled)
+    );
+    let stopped = Instant::now();
+    while es_running(&search, &id, index).await > 0 {
+        assert!(
+            stopped.elapsed() < Duration::from_secs(10),
+            "the search still runs on the server"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(b.logged().iter().any(|l| l.contains("/_cancel")));
+
+    // The SSH link dies: the session reopens the tunnel, then requests work again.
+    relay.cut();
+    let session = b.manager.session(&id).expect("session");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        // A request may be what notices the dead link (HTTP holds no connection open).
+        let _ = search.count("probe", &id, index, q.clone()).await;
+        let reopened = relay.accepted.load(Ordering::SeqCst) >= 2;
+        if reopened && session.info().state == ConnectionState::Connected {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no reconnection: {:?}",
+            session.info()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        search
+            .count("after", &id, index, q)
+            .await
+            .expect("count after reconnect"),
+        12_000.0
+    );
+    es_console(&search, "setup", &id, &format!("DELETE /{index}\n"), true).await;
 }
