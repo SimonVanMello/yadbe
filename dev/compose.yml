@@ -15,6 +15,7 @@
 #   export YADBE_TEST_REDIS_TLS_URL=rediss://yadbe:yadbe-test-pw@localhost:56380/0
 #   export YADBE_TEST_REDIS_CA=../dev/certs/ca.crt
 #   export YADBE_TEST_VALKEY_URL=redis://yadbe:yadbe-test-pw@localhost:56381/0
+#   export YADBE_TEST_REDIS_OPEN_URL=redis://localhost:56382/0
 # The search engines (about 1 GB of RAM each) start on demand:
 #   docker compose -f dev/compose.yml up -d elasticsearch opensearch
 #   export YADBE_TEST_ES_URL=https://elastic:yadbe-test-pw@localhost:59200
@@ -150,7 +151,7 @@ services:
       retries: 30
 
   # Redis 8 (RedisJSON built in) with an ACL user, plain on 56379 and TLS (dev CA) on 56380.
-  # Only the key-value tests use it: `up -d redis valkey`.
+  # Only the key-value tests use it: `up -d redis valkey redis-open`.
   redis:
     image: redis:8.2
     ports:
@@ -196,6 +197,18 @@ services:
       - '+@all'
     healthcheck:
       test: ['CMD', 'valkey-cli', '-a', 'yadbe-test-pw', '--no-auth-warning', 'ping']
+      interval: 2s
+      retries: 30
+
+  # Redis without a password: a saved connection that asks for none must open it. Protected
+  # mode off, or it refuses every client but loopback (the host is not, from the container).
+  redis-open:
+    image: redis:8.2
+    ports:
+      - '56382:6379'
+    command: ['redis-server', '--save', '', '--appendonly', 'no', '--protected-mode', 'no']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 2s
       retries: 30
 

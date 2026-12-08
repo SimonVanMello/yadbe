@@ -6,7 +6,8 @@
 //! `YADBE_TEST_REDIS_URL` / `YADBE_TEST_VALKEY_URL` (`dev/compose.yml`); unset: SKIPPED. Each
 //! test works in its own database index, flushed first. `YADBE_TEST_REDIS_TLS_URL` +
 //! `YADBE_TEST_REDIS_CA` add the TLS checks. `p_keyvalue_1m` (ignored) measures the explorer on a
-//! keyspace of one million keys.
+//! keyspace of one million keys. `YADBE_TEST_REDIS_OPEN_URL` (a server without a password) adds
+//! the check that a connection saved without its password lets the server decide.
 
 mod common;
 
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{driver, from_url, skip};
-use yadbe_lib::db::config::TlsMode;
+use yadbe_lib::db::config::{AuthMethod, TlsMode};
 use yadbe_lib::db::driver::{ConnectRequest, KeyValueConnection, NoRecorder};
 use yadbe_lib::db::engine::Engine;
 use yadbe_lib::db::errors::{ErrorCode, YadbeError};
@@ -39,6 +40,7 @@ const REDIS_URL_ENV: &str = "YADBE_TEST_REDIS_URL";
 const VALKEY_URL_ENV: &str = "YADBE_TEST_VALKEY_URL";
 const REDIS_TLS_URL_ENV: &str = "YADBE_TEST_REDIS_TLS_URL";
 const REDIS_CA_ENV: &str = "YADBE_TEST_REDIS_CA";
+const REDIS_OPEN_URL_ENV: &str = "YADBE_TEST_REDIS_OPEN_URL";
 const PASSWORD: &str = "yadbe-test-pw";
 
 /// The servers configured, with their label.
@@ -1132,5 +1134,54 @@ async fn p_keyvalue_1m() {
         println!("{label}: summaries of 60 visible keys: {:?}", t.elapsed());
         assert!(summaries.iter().all(|s| s.kind == KvKeyKind::String));
         b.cmd(&[b"FLUSHDB"]).await;
+    }
+}
+
+/// Opens, through the session manager, `url` saved as the connection form saves it (`auth =
+/// password`) with no password typed nor stored.
+async fn connect_without_password(url: &str) -> Result<(), YadbeError> {
+    let store = Arc::new(Store::open_in_memory().expect("store"));
+    let sink = Arc::new(RecordingSink::default());
+    let manager = ConnectionManager::new(
+        Arc::clone(&store),
+        Arc::new(SecretStore::new(Arc::new(MemoryKeychain::default()))),
+        Arc::new(StatementLog::new(sink.clone())),
+        sink,
+    );
+    let (mut def, _) = from_url(url);
+    def.username = String::new();
+    def.auth = AuthMethod::Password;
+    let saved = store
+        .create_connection(&def.normalized().expect("valid"))
+        .expect("save");
+    let info = manager.connect(&saved.id, None).await?;
+    assert!(info.server_version.is_some(), "{info:?}");
+    manager.disconnect(&saved.id).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_without_its_password_lets_the_server_decide() {
+    match std::env::var(REDIS_OPEN_URL_ENV) {
+        Ok(url) if !url.trim().is_empty() => {
+            connect_without_password(&url)
+                .await
+                .expect("a server without a password opens");
+        }
+        _ => skip(
+            "a_connection_without_its_password_lets_the_server_decide (open)",
+            &format!("{REDIS_OPEN_URL_ENV} is not set"),
+        ),
+    }
+    // A server that wants one says so (NOAUTH): the password prompt follows.
+    for (label, url) in servers("a_connection_without_its_password_lets_the_server_decide") {
+        let error = connect_without_password(&url)
+            .await
+            .expect_err("a protected server asks for its password");
+        assert_eq!(
+            error.code,
+            ErrorCode::PasswordRequired,
+            "{label}: {error:?}"
+        );
     }
 }
