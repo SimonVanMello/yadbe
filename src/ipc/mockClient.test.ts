@@ -138,6 +138,25 @@ describe('mock sessions', () => {
     expect(
       await errorCode(unwrap(commands.connect('conn-fail-auth', { kind: 'value', value: 'x' }))),
     ).toBe('authFailed');
+    // A Redis server without ACL user opens without a password; an ACL user needs one.
+    expect(
+      await errorCode(
+        unwrap(
+          commands.testConnection(
+            'r0',
+            { ...blankDefinition('redis', 'r'), host: 'localhost', username: 'reader' },
+            null,
+          ),
+        ),
+      ),
+    ).toBe('passwordRequired');
+    await unwrap(
+      commands.testConnection(
+        'r0',
+        { ...blankDefinition('redis', 'r'), host: 'localhost', username: '' },
+        null,
+      ),
+    );
     // MySQL is available: its remembered password opens it.
     expect((await unwrap(commands.connect('conn-wordpress', null))).serverVersion).toBe(
       'MySQL 8.4.2',

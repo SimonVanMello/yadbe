@@ -162,6 +162,15 @@ function simulatedFailure(def: ConnectionDefinition, password: string | null): Y
   return null;
 }
 
+/**
+ * Whether connecting stops at `passwordRequired` without a password. A key-value server says so
+ * itself (NOAUTH): the mock's Redis wants one only for an ACL user.
+ */
+function needsPassword(def: ConnectionDefinition): boolean {
+  if (def.auth !== 'password') return false;
+  return def.engine !== 'redis' || def.username !== '';
+}
+
 function secretKey(connectionId: string, kind: SecretKind): string {
   return `${connectionId}:${kind}`;
 }
@@ -591,7 +600,7 @@ function createMockBackend() {
     } else {
       secret = storedPassword(connectionId);
     }
-    if (conn.definition.auth === 'password' && secret === null) {
+    if (needsPassword(conn.definition) && secret === null) {
       return fail(mockErrors.passwordRequired());
     }
     const found = tunnelSecrets(typedTunnel, connectionId);
@@ -862,7 +871,7 @@ function createMockBackend() {
     } else if (connectionId !== null) {
       secret = storedPassword(connectionId);
     }
-    if (def.auth === 'password' && secret === null) return mockErrors.passwordRequired();
+    if (needsPassword(def) && secret === null) return mockErrors.passwordRequired();
     const found = tunnelSecrets(typedTunnel ?? [], connectionId);
     if (isError(found)) return found;
     const identityError = tlsIdentityFailure(def, found.get('tlsKeyPassphrase') ?? null);

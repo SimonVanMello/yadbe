@@ -28,6 +28,8 @@ struct FakeDriver {
     /// Keep-alive pings its connections received.
     keep_alives: Arc<AtomicU32>,
     delay: Duration,
+    /// The engine it stands for (PostgreSQL when unset).
+    engine: Option<Engine>,
 }
 
 impl FakeDriver {
@@ -94,7 +96,7 @@ impl SqlConnection for FakeConnection {
 
 impl Driver for FakeDriver {
     fn engine(&self) -> Engine {
-        Engine::Postgres
+        self.engine.unwrap_or(Engine::Postgres)
     }
 
     fn connect<'a>(
@@ -308,4 +310,56 @@ async fn a_keep_alive_of_zero_pings_nothing() {
     f.manager.connect(&f.id, None).await.expect("connect");
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert_eq!(f.driver.keep_alives.load(Ordering::SeqCst), 0);
+}
+
+/// A manager over a fake driver of `engine`, with one saved connection that wants a password
+/// and has none stored.
+fn without_stored_password(engine: Engine) -> (ConnectionManager, Arc<FakeDriver>, String) {
+    let store = Arc::new(Store::open_in_memory().expect("store"));
+    let mut def = sample_definition(engine);
+    def.auth = AuthMethod::Password;
+    let id = store.create_connection(&def).expect("save").id;
+    let sink = Arc::new(RecordingSink::default());
+    let driver = Arc::new(FakeDriver {
+        engine: Some(engine),
+        ..FakeDriver::default()
+    });
+    let manager = ConnectionManager::new(
+        store,
+        Arc::new(SecretStore::new(Arc::new(MemoryKeychain::default()))),
+        Arc::new(StatementLog::new(sink.clone())),
+        sink,
+    )
+    .with_driver(driver.clone());
+    (manager, driver, id)
+}
+
+#[tokio::test]
+async fn a_sql_connection_without_its_password_asks_for_it_before_connecting() {
+    let (manager, driver, id) = without_stored_password(Engine::Postgres);
+    let error = manager
+        .connect(&id, None)
+        .await
+        .expect_err("needs a password");
+    assert_eq!(error.code, ErrorCode::PasswordRequired);
+    assert_eq!(driver.attempts.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_key_value_connection_without_a_password_lets_the_server_decide() {
+    let (manager, driver, id) = without_stored_password(Engine::Redis);
+    manager
+        .connect(&id, None)
+        .await
+        .expect("connects without a password");
+    assert_eq!(driver.attempts.load(Ordering::SeqCst), 1);
+
+    // A server that wants one answers NOAUTH, which the driver reports as passwordRequired.
+    manager.disconnect(&id).await;
+    driver.fail_next([YadbeError::password_required()]);
+    let error = manager
+        .connect(&id, None)
+        .await
+        .expect_err("the server asks");
+    assert_eq!(error.code, ErrorCode::PasswordRequired);
 }

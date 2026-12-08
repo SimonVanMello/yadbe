@@ -12,7 +12,7 @@ use crate::db::config::{
 };
 use crate::db::driver::{Backend, ConnectRequest, Driver, SqlConnection, StatementRecorder};
 use crate::db::drivers;
-use crate::db::engine::{Engine, EngineInfo};
+use crate::db::engine::{Engine, EngineFamily, EngineInfo};
 use crate::db::errors::YadbeError;
 use crate::db::meta::{DatabaseInfo, SchemaInfo};
 use crate::db::tls_identity::TlsIdentity;
@@ -244,15 +244,23 @@ impl ConnectionManager {
         if provided.is_some() || definition.auth == AuthMethod::None {
             return Ok(provided);
         }
+        // A key-value server says itself whether it wants a password (`NOAUTH`, which the
+        // driver maps to `passwordRequired`): without one at hand, try without.
+        let ask_server = definition.engine.capabilities().family == EngineFamily::KeyValue;
         let Some(id) = connection_id else {
-            return Err(YadbeError::password_required());
+            return if ask_server {
+                Ok(None)
+            } else {
+                Err(YadbeError::password_required())
+            };
         };
         let secrets = Arc::clone(&self.secrets);
         let id = id.to_owned();
-        blocking(move || secrets.get(&id, SecretKind::Password))
-            .await?
-            .map(Some)
-            .ok_or_else(YadbeError::password_required)
+        match blocking(move || secrets.get(&id, SecretKind::Password)).await? {
+            Some(secret) => Ok(Some(secret)),
+            None if ask_server => Ok(None),
+            None => Err(YadbeError::password_required()),
+        }
     }
 
     /// The TLS client certificate of a definition (F-009), read from its files; the key's
