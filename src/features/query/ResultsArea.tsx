@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 import { formatNumber, useI18nStore } from '../../i18n/i18n';
 import { useT } from '../../i18n/useT';
@@ -72,6 +72,14 @@ export function ResultsArea({ tabId }: { tabId: string }) {
       ? 'messages'
       : `result-${String(selection.resultId)}`;
 
+  // The strip scrolls when the results outnumber its width: keep the selected one in view.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selectedKey, tabs.length]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     const index = tabs.findIndex((tab) => tab.key === selectedKey);
@@ -91,6 +99,7 @@ export function ResultsArea({ tabId }: { tabId: string }) {
     <section className={styles.area} aria-label={t('query.results.label')}>
       <div className={styles.header}>
         <div
+          ref={strip}
           role="tablist"
           aria-label={t('query.results.tabs')}
           className={styles.tabs}

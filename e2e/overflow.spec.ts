@@ -163,6 +163,21 @@ async function oneLine(page: Page, testId: string) {
   expect(await linesOf(note), `${testId} takes several lines`).toBe(1);
 }
 
+/** Every child of a tab (its name, its counts) is drawn inside the tab's box. */
+async function labelInside(tab: Locator) {
+  await expect(tab).toBeVisible();
+  const outside = await tab.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [...element.querySelectorAll('*')]
+      .filter((child) => {
+        const r = child.getBoundingClientRect();
+        return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1);
+      })
+      .map((child) => child.textContent);
+  });
+  expect(outside, 'drawn outside its tab').toEqual([]);
+}
+
 async function openCollection(ctx: Ctx, name: RegExp) {
   await connect(ctx, /^catalog · mongo,/);
   await treeItem(ctx.page, name).dblclick();
@@ -543,16 +558,76 @@ const SCREENS: Screen[] = [
       await ctx.page.waitForTimeout(300);
     },
     check: async ({ page }) => {
-      const label = page
-        .getByRole('tab', { name: /^report-dashboard-layout-/ })
-        .getByText(/^report-dashboard-layout-/);
-      const [labelBox, tabBox] = await Promise.all([
-        label.boundingBox(),
-        page.getByRole('tab', { name: /^report-dashboard-layout-/ }).boundingBox(),
-      ]);
-      expect(labelBox && tabBox && labelBox.x + labelBox.width <= tabBox.x + tabBox.width).toBe(
-        true,
+      await labelInside(page.getByRole('tab', { name: /^report-dashboard-layout-/ }));
+    },
+  },
+  {
+    // A pinned tab is as wide as its name up to a cap: past it, an ellipsis.
+    name: 'long-pinned-tab',
+    prepare: async (ctx) => {
+      await connect(ctx, /^cache,/);
+      await ctx.page
+        .getByText(/^report-dashboard-layout-/)
+        .first()
+        .dblclick();
+      const tab = ctx.page.getByRole('tab', { name: /^report-dashboard-layout-/ });
+      await tab.click({ button: 'right' });
+      await ctx.page.getByRole('menuitem', { name: ctx.tr('tab.menu.pin') }).click();
+      await expect(tab).toHaveAttribute('data-pinned', 'true');
+      await ctx.page.waitForTimeout(300);
+    },
+    check: async ({ page }) => {
+      await labelInside(page.getByRole('tab', { name: /^report-dashboard-layout-/ }));
+    },
+  },
+  {
+    // More results than the strip holds: it scrolls, the run summary beside it keeps its room.
+    name: 'many-results',
+    prepare: async (ctx) => {
+      await connect(ctx, /^local postgres,/);
+      await runSql(ctx, Array.from({ length: 16 }, () => 'select * from shop.orders;').join('\n'));
+      await ctx.page.waitForTimeout(500);
+    },
+    check: async ({ page, tr }) => {
+      const tabs = page.getByRole('tablist', { name: tr('query.results.tabs') });
+      await expect(tabs.getByRole('tab')).toHaveCount(17);
+      for (const tab of await tabs.getByRole('tab').all()) {
+        expect(await tab.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      }
+    },
+  },
+  {
+    // Answers to requests with long paths: each ends in an ellipsis inside its own button.
+    name: 'search-answers',
+    prepare: async (ctx) => {
+      const { page, tr } = ctx;
+      await connect(ctx, /^search · logs,/);
+      await treeItem(page, /^search · logs,/).dblclick();
+      const editor = page.getByTestId('search-console-editor').locator('.cm-content');
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('Delete');
+      const path = `/orders,${LONG},${LONG}_archive/_search?filter_path=hits.hits._source`;
+      await page.keyboard.insertText(
+        Array.from({ length: 6 }, (_, i) => `GET ${path}&n=${String(i)}`).join('\n\n'),
       );
+      // Ctrl+Enter runs the selected requests: all of them.
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(
+        page.getByRole('tablist', { name: tr('search.console.answers') }).getByRole('tab'),
+      ).toHaveCount(6);
+      await page.waitForTimeout(300);
+    },
+    check: async ({ page, tr }) => {
+      const answers = page.getByRole('tablist', { name: tr('search.console.answers') });
+      expect(await rowsOf(answers), 'the answers wrap onto several rows').toBe(1);
+      // The last answer is the one shown after a run: scrolled into view.
+      const strip = await answers.boundingBox();
+      const last = await answers.getByRole('tab').last().boundingBox();
+      expect(strip && last && last.x + last.width <= strip.x + strip.width + 1).toBe(true);
+      for (const tab of await answers.getByRole('tab').all()) await labelInside(tab);
     },
   },
   {

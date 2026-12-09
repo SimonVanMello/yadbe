@@ -26,6 +26,7 @@
 
 .title {
   margin: 0;
+  overflow-wrap: anywhere;
   font-weight: var(--weight-semibold);
 }
 
@@ -33,6 +34,8 @@
   margin: 0;
   color: var(--fg-secondary);
   line-height: var(--leading-normal);
+  /* Server messages quote names without spaces (an index list, a path): break anywhere. */
+  overflow-wrap: anywhere;
 }
 
 .detail {
