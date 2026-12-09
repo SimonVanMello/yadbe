@@ -52,6 +52,14 @@ export function SearchConsole({
     useQueryTabStore.getState().ensure(tab.id);
   }, [tab.id]);
 
+  // The strip scrolls: keep the answer shown (the last one, after a run) in view.
+  const answers = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    answers.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [run.runId, run.selected]);
+
   return (
     <div ref={container} className={styles.view}>
       {state !== 'connected' && (
@@ -104,7 +112,12 @@ export function SearchConsole({
           </p>
         )}
         {run.responses.length > 0 && (
-          <div className={styles.answers} role="tablist" aria-label={t('search.console.answers')}>
+          <div
+            ref={answers}
+            className={styles.answers}
+            role="tablist"
+            aria-label={t('search.console.answers')}
+          >
             {run.responses.map((entry, index) => (
               <button
                 key={`${String(run.runId)}-${String(index)}`}
