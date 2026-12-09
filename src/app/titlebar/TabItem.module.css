@@ -86,7 +86,10 @@
 }
 
 .label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -111,6 +114,7 @@
 
 /* A table tab: its icon before the name; pending changes in the modified-cell color. */
 .kind {
+  flex: none;
   color: var(--fg-muted);
 }
 
@@ -118,8 +122,9 @@
   background: var(--cell-modified);
 }
 
+/* Basis 0: the connection takes only the room the name leaves, and goes first when it is short. */
 .connection {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--fg-muted);
@@ -130,13 +135,11 @@
 
 .tab:not([data-pinned]) .label {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
+/* Next to the connection the name keeps its width while it fits, then shrinks to an ellipsis. */
 .tab:not([data-pinned]):has(.connection) .label {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .tab[data-pinned] .connection {

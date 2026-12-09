@@ -528,6 +528,34 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    // A key tab named far wider than a tab, between two other tabs: the name ends in an ellipsis
+    // inside its own tab, never drawn over its neighbours.
+    name: 'long-tab-name',
+    prepare: async (ctx) => {
+      await connect(ctx, /^cache,/);
+      await treeItem(ctx.page, /^report-dashboard-layout-/)
+        .first()
+        .dblclick();
+      await expand(treeItem(ctx.page, /^config$/).first());
+      await treeItem(ctx.page, /^feature-flags/)
+        .first()
+        .dblclick();
+      await ctx.page.waitForTimeout(300);
+    },
+    check: async ({ page }) => {
+      const label = page
+        .getByRole('tab', { name: /^report-dashboard-layout-/ })
+        .getByText(/^report-dashboard-layout-/);
+      const [labelBox, tabBox] = await Promise.all([
+        label.boundingBox(),
+        page.getByRole('tab', { name: /^report-dashboard-layout-/ }).boundingBox(),
+      ]);
+      expect(labelBox && tabBox && labelBox.x + labelBox.width <= tabBox.x + tabBox.width).toBe(
+        true,
+      );
+    },
+  },
+  {
     name: 'export-dialog',
     prepare: async (ctx) => {
       await connect(ctx, /^local postgres,/);

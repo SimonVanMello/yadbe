@@ -158,6 +158,11 @@ function applicationKeys(): MockKvKey[] {
       120_000,
     ),
     key('counter:visits', { type: 'string', value: '1048576' }),
+    // No delimiter, at the root: a key tab whose name is wider than any tab (overflow audit).
+    key('report-dashboard-layout-eu-west-3-tenant-0042-monthly-revenue-by-region', {
+      type: 'string',
+      value: '{"columns":3}',
+    }),
     key('doc:product:42', {
       type: 'ReJSON-RL',
       value: JSON.stringify({
