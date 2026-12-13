@@ -18,6 +18,7 @@ import { useQueryActions } from '../features/query/useQueryActions';
 import { useTableActions } from '../features/table-data/useTableActions';
 import { useToolActions } from '../features/tools/useToolActions';
 import { checkForUpdatesNow } from '../features/updates/updates';
+import { ChangelogDialog } from '../features/changelog/ChangelogDialog';
 import { SidebarViews } from '../features/sidebar/SidebarViews';
 import { StatementLogPanel } from '../features/statement-log/StatementLogPanel';
 import { StatusBar } from '../features/statusbar/StatusBar';
@@ -169,6 +170,9 @@ function useShellActions(): void {
         'app.checkUpdates': () => {
           void checkForUpdatesNow();
         },
+        'app.changelog': () => {
+          useShellStore.getState().setChangelogOpen(true);
+        },
       }),
     [],
   );
@@ -257,6 +261,7 @@ export function Shell() {
       <CommandPalette />
       <LazyPreferencesDialog />
       <LazyUpdateDialog />
+      <ChangelogDialog />
     </div>
   );
 }

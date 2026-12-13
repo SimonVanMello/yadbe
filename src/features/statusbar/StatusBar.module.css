@@ -126,3 +126,56 @@
   gap: var(--space-2);
   font-variant-numeric: tabular-nums;
 }
+
+/* The app version: opens "What's new". */
+.version {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  font-size: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.version:hover {
+  color: var(--fg-primary);
+  text-decoration: underline;
+}
+
+/* Notifications: the bell, with the count of the new ones. */
+.notificationsToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: calc(var(--statusbar-height) - var(--space-2));
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.notificationsToggle:hover,
+.notificationsToggle[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.unreadBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--badge-size);
+  height: var(--badge-size);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}

@@ -1,4 +1,6 @@
 import { useLayoutStore } from '../../app/layout/layoutStore';
+import { useShellStore } from '../../app/shellStore';
+import { useAppInfo } from '../../app/useAppInfo';
 import { selectActiveTab, useTabsStore } from '../../app/tabs/tabsStore';
 import { useT } from '../../i18n/useT';
 import { Icon } from '../../ui/Icon';
@@ -6,6 +8,7 @@ import { Tooltip } from '../../ui/Tooltip';
 import { useConnection, useEngineInfo, useSession, stateOf } from '../connections/connectionStore';
 import { StateDot } from '../connections/StateDot';
 import { endpointOfHop } from '../connections/sshModel';
+import { NotificationCenter } from '../notifications/NotificationCenter';
 import { failedCount, isFailed, useStatementLog } from '../statement-log/statementLogStore';
 import { CursorPosition } from './CursorPosition';
 import { TableStatus } from '../table-data/TableStatus';
@@ -13,7 +16,10 @@ import { RunStatus } from './RunStatus';
 import { ScriptRunStatus } from '../document/ScriptRunStatus';
 import styles from './StatusBar.module.css';
 
-/** Bottom bar (SPEC §4): state of the active tab's connection, the statement log toggle. */
+/**
+ * Bottom bar (SPEC §4): state of the active tab's connection, the app version (opens "What's
+ * new"), the notifications and the statement log toggle.
+ */
 export function StatusBar() {
   const t = useT();
   const activeConnectionId = useTabsStore((state) => selectActiveTab(state).connectionId);
@@ -23,6 +29,7 @@ export function StatusBar() {
   const state = stateOf(session);
   const entries = useStatementLog((store) => store.entries);
   const logOpen = useLayoutStore((store) => !store.panels.bottom.collapsed);
+  const appInfo = useAppInfo();
   const failed = failedCount(entries);
   const last = entries.at(-1);
   const stateText =
@@ -97,6 +104,21 @@ export function StatusBar() {
             <code>{last.sql.replace(/\s+/g, ' ')}</code>
           </span>
         )}
+        {appInfo.data && (
+          <Tooltip content={t('changelog.open')} side="top">
+            <button
+              type="button"
+              className={styles.version}
+              data-testid="app-version"
+              onClick={() => {
+                useShellStore.getState().setChangelogOpen(true);
+              }}
+            >
+              {t('statusbar.version', { version: appInfo.data.appVersion })}
+            </button>
+          </Tooltip>
+        )}
+        <NotificationCenter />
         <button
           type="button"
           className={styles.logButton}

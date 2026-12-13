@@ -3,6 +3,7 @@ import { startExportFeed } from '../features/export/runExport';
 import { startConnectionFeed } from '../features/connections/connectionStore';
 import { startMetaFeed } from '../features/explorer/metaFeed';
 import { startKeyValueFeed } from '../features/keyvalue/kvScanFeed';
+import { startNotificationFeed } from '../features/notifications/notificationStore';
 import { restoreAndPersistPreferences } from '../features/preferences/preferenceStore';
 import { restoreAndPersistQueryUi, startQueryFeature } from '../features/query/queryFeature';
 import { useQueryTabStore } from '../features/query/queryTabStore';
@@ -181,6 +182,8 @@ let started: Promise<void> | undefined;
 /** Runs once per app launch (idempotent under React StrictMode). */
 export function startup(): Promise<void> {
   started ??= (async () => {
+    // First: a toast shown while the rest starts is listed too.
+    startNotificationFeed();
     void startConnectionFeed();
     void startStatementLogFeed();
     startMetaFeed();

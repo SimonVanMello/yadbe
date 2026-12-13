@@ -8,6 +8,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  Returns the app version and the platform it runs on. */
 	appInfo: () => typedError<AppInfo, YadbeError>(__TAURI_INVOKE("app_info")),
+	/**  Release notes embedded from `CHANGELOG.md`, newest first. */
+	changelog: () => typedError<ChangelogRelease[], YadbeError>(__TAURI_INVOKE("changelog")),
 	/**
 	 *  What the command line asked for (`yadbe file.sql`, `yadbe postgres://…`, F-126): handed out
 	 *  once, to the frontend that opens the tabs once it is ready. A password in a URL was dropped
@@ -1138,6 +1140,9 @@ export type CellUpdate = {
  */
 export type ChangeJournalChanged = Record<string, never>;
 
+/**  How the UI groups an entry. Keep a Changelog has six sections; users care about three. */
+export type ChangeKind = "feature" | "fix" | "other";
+
 /**
  *  Everything the grid buffered for one table (F-084). Cell updates of the same row are
  *  merged into one `UPDATE` (the last value of a cell wins); updates of a deleted row are
@@ -1148,6 +1153,21 @@ export type ChangeSet = {
 	updates: CellUpdate[],
 	inserts: RowInsert[],
 	deletes: RowDelete[],
+};
+
+export type ChangelogEntry = {
+	kind: ChangeKind,
+	/**  One paragraph; Markdown links are reduced to their text, `code` spans are kept. */
+	text: string,
+};
+
+export type ChangelogRelease = {
+	/**  `None` for the changes not released yet. */
+	version: string | null,
+	/**  Release date, `YYYY-MM-DD`. */
+	date: string | null,
+	/**  In file order: grouping by kind is the UI's. */
+	entries: ChangelogEntry[],
 };
 
 export type CheckConstraint = {

@@ -66,6 +66,7 @@
   --palette-header-height: 26px;
   --palette-list-max-height: 408px;
   --toast-width: 360px;
+  --notifications-list-max-height: 60vh;
   --card-min-width: 360px;
   --tooltip-max-width: 280px;
   --welcome-width: 680px;

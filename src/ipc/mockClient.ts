@@ -32,6 +32,7 @@ import {
 import { mockErrors } from './mockErrors';
 import { createMockConnectionImport } from './mock/connectionImport';
 import { createMockActivity } from './mock/activity';
+import { mockChangelog } from './mock/changelog';
 import { createMockDotnet } from './mock/dotnet';
 import { createMockExport } from './mock/export';
 import { createMockImport } from './mock/import';
@@ -890,6 +891,7 @@ function createMockBackend() {
 
   const commands: YadbeClient['commands'] = {
     appInfo: () => ok(appInfo),
+    changelog: () => ok(clone(mockChangelog)),
 
     // The command line of the browser mock: a test sets `window.__YADBE_MOCK_LAUNCH__`.
     takeLaunchRequests: () => {

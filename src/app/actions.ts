@@ -146,6 +146,8 @@ export const UNBOUND_ACTIONS = [
   'connection.copyEfCore',
   // The opt-in update check (F-127), on demand.
   'app.checkUpdates',
+  // "What's new": the release notes embedded in the app.
+  'app.changelog',
 ] as const;
 
 export type BoundActionId = keyof typeof DEFAULT_BINDINGS;
@@ -245,6 +247,7 @@ export const ACTION_LABELS: Record<ActionId, MessageKey> = {
   'connection.copyAdoNet': 'action.connection.copyAdoNet',
   'connection.copyEfCore': 'action.connection.copyEfCore',
   'app.checkUpdates': 'action.app.checkUpdates',
+  'app.changelog': 'action.app.changelog',
 };
 
 /** The default shortcut of an action, `null` when it has none. */
