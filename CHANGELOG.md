@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
 ### Added
 
 - Notifications in the status bar: the bell lists the last notifications of the session, toasts
@@ -72,7 +74,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   table browsing and editing with a SQL preview and a change journal.
 - Opt-in update check at startup, from the command palette and from Preferences.
 
-[Unreleased]: https://github.com/SimonVanMello/yadbe/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/SimonVanMello/yadbe/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/SimonVanMello/yadbe/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/SimonVanMello/yadbe/compare/v0.3.0...v0.4.1
 [0.3.0]: https://github.com/SimonVanMello/yadbe/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/SimonVanMello/yadbe/compare/v0.1.0...v0.2.0

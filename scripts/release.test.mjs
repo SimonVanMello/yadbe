@@ -44,6 +44,15 @@ function versionedCopy() {
   ]) {
     copyFileSync(join(root, file), join(dir, file));
   }
+  // Right after a release the repository's Unreleased section is empty: give it an entry.
+  const changelog = join(dir, 'CHANGELOG.md');
+  writeFileSync(
+    changelog,
+    readFileSync(changelog, 'utf8').replace(
+      '## [Unreleased]\n',
+      '## [Unreleased]\n\n### Added\n\n- Something new.\n',
+    ),
+  );
   return dir;
 }
 
