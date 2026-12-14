@@ -31,7 +31,7 @@ function tempDir() {
   return mkdtempSync(join(tmpdir(), 'yadbe-release-'));
 }
 
-/** A copy of the four files that hold the version. */
+/** A copy of the four files that hold the version, and the changelog. */
 function versionedCopy() {
   const dir = tempDir();
   mkdirSync(join(dir, 'src-tauri'));
@@ -40,9 +40,19 @@ function versionedCopy() {
     'src-tauri/tauri.conf.json',
     'src-tauri/Cargo.toml',
     'src-tauri/Cargo.lock',
+    'CHANGELOG.md',
   ]) {
     copyFileSync(join(root, file), join(dir, file));
   }
+  // Right after a release the repository's Unreleased section is empty: give it an entry.
+  const changelog = join(dir, 'CHANGELOG.md');
+  writeFileSync(
+    changelog,
+    readFileSync(changelog, 'utf8').replace(
+      '## [Unreleased]\n',
+      '## [Unreleased]\n\n### Added\n\n- Something new.\n',
+    ),
+  );
   return dir;
 }
 
@@ -75,6 +85,28 @@ describe('version.mjs', () => {
     expect(after.length - before.length).toBe(
       '1.2.3'.length - JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version.length,
     );
+    // The Unreleased entries became the new version's; Unreleased is left empty, first.
+    const changelog = readFileSync(join(dir, 'CHANGELOG.md'), 'utf8');
+    expect(changelog).toMatch(/## \[Unreleased\]\n\n## \[1\.2\.3\] - \d{4}-\d{2}-\d{2}\n\n### /);
+  });
+
+  it('refuses a release whose Unreleased section is empty, before changing any file', () => {
+    const dir = versionedCopy();
+    const env = { YADBE_VERSION_ROOT: dir };
+    expect(run('version.mjs', ['set', '1.2.3'], env).status).toBe(0);
+    const result = run('version.mjs', ['set', '1.2.4'], env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('The `Unreleased` section of CHANGELOG.md is empty');
+    expect(run('version.mjs', ['check', 'v1.2.3'], env).status).toBe(0);
+  });
+
+  it('refuses a version that CHANGELOG.md does not list', () => {
+    const dir = versionedCopy();
+    const file = join(dir, 'CHANGELOG.md');
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/^## \[\d+\.\d+\.\d+\] - .*$/gm, ''));
+    const result = run('version.mjs', ['check'], { YADBE_VERSION_ROOT: dir });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('CHANGELOG.md has no section for');
   });
 
   it('refuses files that disagree', () => {

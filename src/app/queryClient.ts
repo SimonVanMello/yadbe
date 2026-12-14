@@ -7,4 +7,5 @@ export const queryClient = new QueryClient({
 
 export const queryKeys = {
   appInfo: ['app-info'] as const,
+  changelog: ['changelog'] as const,
 };

@@ -1,6 +1,7 @@
 use serde::Serialize;
 use specta::Type;
 
+use crate::changelog::{self, ChangelogRelease};
 use crate::db::errors::YadbeError;
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -38,6 +39,13 @@ pub async fn take_launch_requests(
 #[specta::specta]
 pub async fn app_info() -> Result<AppInfo, YadbeError> {
     Ok(current_app_info())
+}
+
+/// Release notes embedded from `CHANGELOG.md`, newest first.
+#[tauri::command]
+#[specta::specta]
+pub async fn changelog() -> Result<Vec<ChangelogRelease>, YadbeError> {
+    Ok(changelog::releases())
 }
 
 #[cfg(test)]

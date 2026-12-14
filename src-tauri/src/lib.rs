@@ -1,3 +1,4 @@
+pub mod changelog;
 pub mod cli;
 pub mod commands;
 pub mod conn_import;
@@ -28,6 +29,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             commands::app::app_info,
+            commands::app::changelog,
             commands::app::take_launch_requests,
             commands::updates::update_status,
             commands::updates::check_for_update,

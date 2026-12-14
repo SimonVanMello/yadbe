@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useShellStore } from '../../app/shellStore';
 import { useAppInfo } from '../../app/useAppInfo';
 import { useT } from '../../i18n/useT';
 import { Button } from '../../ui/Button';
@@ -99,9 +100,21 @@ function AboutRow({
     <Info label={label} hint={hint}>
       <span className={styles.mono}>{value}</span>
       {id === 'version' && (
-        <Button size="sm" onClick={() => void checkForUpdatesNow()}>
-          {t('preferences.checkUpdates.now')}
-        </Button>
+        <>
+          <Button
+            size="sm"
+            onClick={() => {
+              // One modal at a time: the release notes replace the preferences.
+              useShellStore.getState().closePreferences();
+              useShellStore.getState().setChangelogOpen(true);
+            }}
+          >
+            {t('preferences.changelog')}
+          </Button>
+          <Button size="sm" onClick={() => void checkForUpdatesNow()}>
+            {t('preferences.checkUpdates.now')}
+          </Button>
+        </>
       )}
     </Info>
   );

@@ -26,6 +26,9 @@ interface ShellStore {
   preferences: { section: string | null } | null;
   openPreferences: (section?: string) => void;
   closePreferences: () => void;
+  /** "What's new": the release notes, opened from the version in the status bar. */
+  changelogOpen: boolean;
+  setChangelogOpen: (open: boolean) => void;
 }
 
 export const useShellStore = create<ShellStore>()((set) => ({
@@ -42,5 +45,9 @@ export const useShellStore = create<ShellStore>()((set) => ({
   },
   closePreferences: () => {
     set({ preferences: null });
+  },
+  changelogOpen: false,
+  setChangelogOpen: (changelogOpen) => {
+    set({ changelogOpen });
   },
 }));

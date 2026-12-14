@@ -64,7 +64,9 @@ src/                      Frontend
     import/               Data import wizard (file and format, column mapping, dry run and import)
     history/              History panel, search and filters, open / insert, clear
     statement-log/        Statement log panel
-    statusbar/, toolbar/, welcome/   Bottom bar (run status, Ln/Col), query toolbar (QueryTabControls: per engine family, like app/tabs/QueryTabBody), welcome screen
+    notifications/        Notification center of the status bar (ported from yaggui's Activity center): every toast becomes an entry, dismissed or not, last 20, unread count
+    changelog/            "What's new" dialog: the embedded CHANGELOG.md by release, grouped by kind, installed version marked
+    statusbar/, toolbar/, welcome/   Bottom bar (run status, Ln/Col, version → What's new, notifications), query toolbar (QueryTabControls: per engine family, like app/tabs/QueryTabBody), welcome screen
     demo/                 The /#primitives page
   ipc/                    Backend access: generated bindings + Tauri client + mock client (mock/ per domain; mock/mongoshScript.ts: the handful of mongosh statements the mock runs, not an interpreter; mock/search.ts + searchData.ts: a mock Elasticsearch cluster whose documents are computed from their number; mock/searchEdit.ts: its document edits, an overlay with versions, and a scripted concurrent change; mock/documentEdit.ts: document edits with a scripted conflict); sqlEngines.ts (SqlEngine, isSqlEngine, sqlEntry: what SQL-only tables are keyed by)
   ui/                     Reusable primitives (Button, Menu, Dialog, Disclosure, Toast…); reveal.ts (focusField opens the closed Disclosure that holds a field); cspNonce.ts + editorCsp.ts (what injected styles and every CodeMirror editor need under the built app's CSP: the page nonce, typing over a selection kept off WebKit's own editing)
@@ -76,6 +78,7 @@ scripts/                  check-case, P-01 startup and P-04 WebKitGTK measuremen
 .github/workflows/        ci.yml; release.yml (tag → installers + latest.json in a draft release), homebrew.yml and aur.yml (on a published release); docs/RELEASING.md
 src-tauri/
   src/
+    changelog.rs          CHANGELOG.md embedded and parsed (Keep a Changelog), ported from yaggui
     cli.rs                Command-line arguments (`yadbe <file.sql>`, `yadbe <url>`) → launch requests the front takes at startup (src/app/launch.ts)
     updates.rs            Update check and install (F-127, ported from yaggui): "configured" only with the updater public key, install channel (updater / .deb / .rpm / AUR / manual), manifest, Tauri updater, package download + SHA256SUMS check, the package manager command (shown, never run)
     commands/             Tauri handlers: thin, no logic (validation → service call → error mapping)
@@ -112,7 +115,7 @@ pnpm check          # file name casing + ESLint + Prettier + typecheck + Vitest 
 pnpm test:ui        # Playwright on `pnpm dev` (mocked backend), captures in test-results/ (set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH to reuse a preinstalled Chromium)
 pnpm bindings       # Regenerates src/ipc/bindings.ts from Rust
 pnpm themes         # Regenerates src/theme/themes.generated.css from palettes.ts (`pnpm check` fails when it is stale)
-pnpm release:version <x.y.z>   # Sets the version in package.json, tauri.conf.json, Cargo.toml and Cargo.lock; then tag vX.Y.Z (docs/RELEASING.md)
+pnpm release:version <x.y.z>   # Sets the version in package.json, tauri.conf.json, Cargo.toml and Cargo.lock, turns `Unreleased` of CHANGELOG.md into it; then tag vX.Y.Z (docs/RELEASING.md)
 node scripts/updater-key.mjs src-tauri/tauri.conf.json   # Checks the updater public key (key ID E68481A0083FFC42; docs/RELEASING.md)
 pnpm tauri build    # Installers of this OS in src-tauri/target/release/bundle (Linux: deb, rpm, AppImage); add --config '{"bundle":{"createUpdaterArtifacts":true}}' with TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) set for the signed updater bundles
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
